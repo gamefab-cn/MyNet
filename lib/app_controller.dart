@@ -182,33 +182,21 @@ class AppController extends ChangeNotifier {
     } catch (e) {
       warnings.add('恢复系统代理失败：$e');
     }
-    try {
-      final existing = await helper.statusIfRunning();
-      if (existing != null) {
-        helperStatus = existing;
-        if (existing.state == 'blocked') {
-          _killSwitchTripped = true;
-          error = existing.error ?? 'Kill Switch 已阻断外网';
-        } else {
-          await helper.stop();
-        }
-      }
-    } catch (e) {
-      _addLog('检查残留 TUN 助手失败：$e');
-    }
-    if (!_killSwitchTripped &&
-        File(
-          p.join(store.runtimeDir.path, 'killswitch_state.json'),
-        ).existsSync()) {
+    if (File(
+      p.join(store.runtimeDir.path, 'killswitch_state.json'),
+    ).existsSync()) {
       _killSwitchTripped = true;
       error ??= '检测到上次 Kill Switch 阻断状态，请重新连接或解除阻断';
     }
     _loadLogTail();
-    coreVersion = await core.version();
     _initialized = true;
     statusMessage = _killSwitchTripped ? 'Kill Switch 已阻断' : '未连接';
     _addLog('MyNet 已启动，数据目录：${dataDir.path}');
     notifyListeners();
+    // Run slow subprocess / IPC probes after the first frame so first-launch
+    // antivirus scanning of sing-box.exe never blocks showing the UI.
+    unawaited(_loadCoreVersion());
+    unawaited(_reconcileHelperAtStartup());
     _autoUpdateTimer = Timer.periodic(
       const Duration(minutes: 15),
       (_) => _autoUpdateDueSubscriptions(),
@@ -224,6 +212,33 @@ class AppController extends ChangeNotifier {
       Timer(const Duration(seconds: 10), () {
         if (settings.autoCheckUpdates) checkForUpdates(silent: true);
       });
+    }
+  }
+
+  Future<void> _loadCoreVersion() async {
+    if (_disposed || _shuttingDown) return;
+    final version = await core.version();
+    if (_disposed || _shuttingDown) return;
+    coreVersion = version;
+    _safeNotify();
+  }
+
+  Future<void> _reconcileHelperAtStartup() async {
+    if (_disposed || _shuttingDown || !helper.hasSession) return;
+    try {
+      final existing = await helper.statusIfRunning();
+      if (_disposed || _shuttingDown || existing == null) return;
+      helperStatus = existing;
+      if (existing.state == 'blocked') {
+        _killSwitchTripped = true;
+        error = existing.error ?? 'Kill Switch 已阻断外网';
+        statusMessage = 'Kill Switch 已阻断';
+        _safeNotify();
+      } else if (!_connected) {
+        await helper.stop();
+      }
+    } catch (e) {
+      _addLog('检查残留 TUN 助手失败：$e');
     }
   }
 

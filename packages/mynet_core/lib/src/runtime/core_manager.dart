@@ -60,7 +60,9 @@ class CoreManager {
     if (!_stateStream.isClosed) _stateStream.add(state);
   }
 
-  Future<String> version() async {
+  Future<String> version({
+    Duration timeout = const Duration(seconds: 8),
+  }) async {
     try {
       final result = await Process.run(
         corePath,
@@ -68,9 +70,11 @@ class CoreManager {
         workingDirectory: workingDirectory,
         stdoutEncoding: utf8,
         stderrEncoding: utf8,
-      );
+      ).timeout(timeout);
       final text = '${result.stdout}${result.stderr}'.trim();
       return text.split('\n').first;
+    } on TimeoutException {
+      return '读取核心版本超时';
     } catch (e) {
       return '无法读取核心版本：$e';
     }
