@@ -159,5 +159,3 @@ $env:MYNET_E2E_KILLSWITCH='1'; flutter test test\killswitch_e2e_test.dart
 - 助手在启动 sing-box 前通过 `ConfigGuard` 重新校验配置：只允许 `tun/mixed` 入站、受支持协议与回环 `socks` 出站、本机回环监听、数据目录内的本地 `rule_set`，不允许 `services`、`external_ui`、`log.output` 等。
 - 助手有心跳超时：UI 消失后会自动停止核心并退出（启用 Kill Switch 时则阻断外网直至用户恢复）。
 - 自动更新默认强制要求 `https://` 清单与安装包 URL，并在安装前强制校验 SHA-256。
-- 当前尚未使用带 ACL 的 Windows 命名管道；对于单用户个人电脑可以接受，但在多用户或高安全环境使用前应完成该项加固。
-- 所有核心、助手与安装包均未代码签名；正式分发前需要签名。
