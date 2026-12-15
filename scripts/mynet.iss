@@ -32,10 +32,10 @@ CloseApplications=yes
 RestartApplications=no
 
 [Languages]
-Name: "english"; MessagesFile: "compiler:Default.isl"
+Name: "chinesesimplified"; MessagesFile: "compiler:Default.isl,ChineseSimplified.isl"
 
 [Tasks]
-Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription: "Additional icons:"; Flags: unchecked
+Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"; Flags: unchecked
 
 [Files]
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "userdata\*"
@@ -45,4 +45,4 @@ Name: "{autoprograms}\MyNet"; Filename: "{app}\mynet.exe"
 Name: "{autodesktop}\MyNet"; Filename: "{app}\mynet.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\mynet.exe"; Description: "Launch MyNet"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\mynet.exe"; Description: "{cm:LaunchProgram,MyNet}"; Flags: nowait postinstall skipifsilent
