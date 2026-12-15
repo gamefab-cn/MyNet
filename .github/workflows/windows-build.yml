@@ -259,6 +259,7 @@ jobs:
         with:
           path: android/app/libs/libbox.aar
           key: libbox-v${{ env.SING_BOX_VERSION }}-android-v1
+          save-always: true
 
       - name: Build libbox.aar
         if: steps.libbox-cache.outputs.cache-hit != 'true'
@@ -286,6 +287,8 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
+          (cd packages/mynet_core && dart pub get)
+          (cd helper && dart pub get)
           flutter pub get
           flutter analyze
 
