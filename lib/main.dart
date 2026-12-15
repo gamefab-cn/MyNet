@@ -8,10 +8,14 @@ import 'app_controller.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  final singleInstance = WindowsSingleInstance();
-  if (!singleInstance.acquire()) {
-    stderr.writeln('云梭 已在运行。');
-    exit(0);
+  WindowsSingleInstance? singleInstance;
+  if (Platform.isWindows) {
+    final instance = WindowsSingleInstance();
+    if (!instance.acquire()) {
+      stderr.writeln('云梭 已在运行。');
+      exit(0);
+    }
+    singleInstance = instance;
   }
   final controller = AppController();
   await controller.initialize();
@@ -19,7 +23,9 @@ Future<void> main() async {
     MyNetApp(
       controller: controller,
       singleInstance: singleInstance,
-      startMinimized: Platform.executableArguments.contains('--minimized'),
+      startMinimized:
+          Platform.isWindows &&
+          Platform.executableArguments.contains('--minimized'),
     ),
   );
 }

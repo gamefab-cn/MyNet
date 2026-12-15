@@ -108,4 +108,73 @@ void main() {
 
     await tester.runAsync(controller.shutdown);
   });
+
+  testWidgets('renders mobile NavigationBar without overflow at 390x844', (
+    tester,
+  ) async {
+    tester.view.physicalSize = const Size(390, 844);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    final temp = Directory.systemTemp.createTempSync('mynet_mobile_ui_test_');
+    addTearDown(() {
+      try {
+        temp.deleteSync(recursive: true);
+      } catch (_) {}
+    });
+    final controller = AppController(
+      dataDirOverride: temp.path,
+      exeDirOverride: temp.path,
+    );
+    await tester.runAsync(controller.initialize);
+
+    await tester.pumpWidget(
+      MaterialApp(
+        theme: buildMyNetTheme(),
+        home: MyNetShell(controller: controller, onExit: () async {}),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsOneWidget);
+
+    for (final label in const ['节点', '订阅', '路由', '设置', '主页']) {
+      await tester.tap(
+        find.descendant(
+          of: find.byType(NavigationBar),
+          matching: find.text(label),
+        ),
+      );
+      await tester.pumpAndSettle();
+    }
+
+    await tester.tap(
+      find.descendant(
+        of: find.byType(NavigationBar),
+        matching: find.text('设置'),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final settingsScrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('TUN'),
+      300,
+      scrollable: settingsScrollable,
+    );
+    expect(find.text('TUN'), findsWidgets);
+    await tester.scrollUntilVisible(
+      find.text('获取版本列表 / 检查更新'),
+      300,
+      scrollable: settingsScrollable,
+    );
+    expect(find.text('获取版本列表 / 检查更新'), findsOneWidget);
+
+    await tester.runAsync(controller.shutdown);
+  });
 }

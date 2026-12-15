@@ -13,6 +13,8 @@ class UpdateException implements Exception {
   String toString() => message;
 }
 
+enum UpdatePlatform { windows, android }
+
 class UpdateManifest {
   final String version;
   final String url;
@@ -163,10 +165,15 @@ class UpdateService {
     );
   }
 
-  /// Fetches available Windows releases from the hardcoded GitHub repository.
+  /// Fetches available releases for the target platform from the hardcoded
+  /// GitHub repository.
   Future<List<UpdateManifest>> fetchGitHubReleases({
     String apiUrl = githubReleasesApiUrl,
+    UpdatePlatform? platform,
   }) async {
+    final targetPlatform =
+        platform ??
+        (Platform.isAndroid ? UpdatePlatform.android : UpdatePlatform.windows);
     final uri = Uri.tryParse(apiUrl.trim());
     if (!_isAllowedUri(uri)) {
       throw UpdateException(
@@ -220,19 +227,7 @@ class UpdateService {
           .map((e) => e.cast<String, dynamic>())
           .toList();
 
-      Map<String, dynamic>? installer;
-      for (final asset in assets) {
-        final name = (asset['name']?.toString() ?? '').toLowerCase();
-        final url = (asset['browser_download_url']?.toString() ?? '').trim();
-        if (!name.endsWith('.exe') || !_isAllowedUri(Uri.tryParse(url))) {
-          continue;
-        }
-        if (name.contains('setup') || name.contains('安装')) {
-          installer = asset;
-          break;
-        }
-        installer ??= asset;
-      }
+      final installer = _pickAssetForPlatform(assets, targetPlatform);
       if (installer == null) continue;
 
       final installerName = (installer['name']?.toString() ?? '').trim();
@@ -331,14 +326,20 @@ class UpdateService {
     final validUri = uri!;
     targetDir.createSync(recursive: true);
     final baseName = p.basename(validUri.path);
-    final isSafeExe =
-        baseName.toLowerCase().endsWith('.exe') &&
+    final lowerName = baseName.toLowerCase();
+    final isSafePackage =
+        (lowerName.endsWith('.exe') || lowerName.endsWith('.apk')) &&
         RegExp(r'^[A-Za-z0-9._-]+$').hasMatch(baseName) &&
         !baseName.contains('..');
     final safeVersion = manifest.version
         .replaceFirst(RegExp(r'^[vV]'), '')
         .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    final fileName = isSafeExe ? baseName : 'YunSuoSetup-$safeVersion.exe';
+    final fallbackExt = lowerName.endsWith('.apk') ? 'apk' : 'exe';
+    final fileName = isSafePackage
+        ? baseName
+        : (fallbackExt == 'apk'
+              ? 'YunSuo-$safeVersion-android.apk'
+              : 'YunSuoSetup-$safeVersion.exe');
     final partFile = File(p.join(targetDir.path, '$fileName.part'));
     final targetFile = File(p.join(targetDir.path, fileName));
     IOSink? sink;
@@ -407,6 +408,46 @@ class UpdateService {
       if (e is UpdateException) rethrow;
       throw UpdateException('安装包下载失败：$e');
     }
+  }
+
+  Map<String, dynamic>? _pickAssetForPlatform(
+    List<Map<String, dynamic>> assets,
+    UpdatePlatform platform,
+  ) {
+    if (platform == UpdatePlatform.android) {
+      Map<String, dynamic>? arm64;
+      Map<String, dynamic>? universal;
+      Map<String, dynamic>? fallback;
+      for (final asset in assets) {
+        final name = (asset['name']?.toString() ?? '').toLowerCase();
+        final url = (asset['browser_download_url']?.toString() ?? '').trim();
+        if (!name.endsWith('.apk') || !_isAllowedUri(Uri.tryParse(url))) {
+          continue;
+        }
+        if (name.contains('arm64')) {
+          arm64 ??= asset;
+        } else if (name.contains('universal')) {
+          universal ??= asset;
+        } else {
+          fallback ??= asset;
+        }
+      }
+      return arm64 ?? universal ?? fallback;
+    }
+
+    Map<String, dynamic>? fallback;
+    for (final asset in assets) {
+      final name = (asset['name']?.toString() ?? '').toLowerCase();
+      final url = (asset['browser_download_url']?.toString() ?? '').trim();
+      if (!name.endsWith('.exe') || !_isAllowedUri(Uri.tryParse(url))) {
+        continue;
+      }
+      if (name.contains('setup') || name.contains('安装')) {
+        return asset;
+      }
+      fallback ??= asset;
+    }
+    return fallback;
   }
 
   void close() => _client.close();

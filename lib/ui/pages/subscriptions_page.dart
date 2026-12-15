@@ -43,66 +43,72 @@ class SubscriptionsPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(28, 24, 28, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          PageHeader(
-            title: '订阅',
-            subtitle:
-                '支持 Base64 分享链接与 Clash YAML 订阅 · '
-                '${controller.subscriptions.length} 个订阅',
-            trailing: FilledButton.icon(
-              onPressed: controller.busy
-                  ? null
-                  : () => _addSubscription(context),
-              icon: const Icon(Icons.add_rounded, size: 18),
-              label: const Text('添加订阅'),
-            ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 760;
+        final hPad = compact ? 16.0 : 28.0;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(hPad, compact ? 16 : 24, hPad, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PageHeader(
+                title: '订阅',
+                subtitle:
+                    '支持 Base64 分享链接与 Clash YAML 订阅 · '
+                    '${controller.subscriptions.length} 个订阅',
+                trailing: FilledButton.icon(
+                  onPressed: controller.busy
+                      ? null
+                      : () => _addSubscription(context),
+                  icon: const Icon(Icons.add_rounded, size: 18),
+                  label: const Text('添加订阅'),
+                ),
+              ),
+              const SizedBox(height: 16),
+              const InfoBanner(
+                icon: Icons.info_outline_rounded,
+                message:
+                    '订阅会自动识别 Base64 分享链接集合与 Clash YAML。'
+                    'Clash YAML 目前只导入 proxies 节点，不导入 proxy-groups、rules 或远程 proxy-providers。'
+                    '更新失败时会保留上一份可用节点。',
+                color: MyNetColors.cyan,
+              ),
+              const SizedBox(height: 16),
+              Expanded(
+                child: controller.subscriptions.isEmpty
+                    ? EmptyState(
+                        icon: Icons.cloud_download_outlined,
+                        title: '还没有订阅',
+                        message:
+                            '添加服务商提供的订阅地址，云梭会解析 Base64 分享链接或 Clash YAML 中的节点。\n'
+                            '订阅地址中包含访问令牌，请只添加信任的来源。',
+                        action: FilledButton.icon(
+                          onPressed: controller.busy
+                              ? null
+                              : () => _addSubscription(context),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('添加第一个订阅'),
+                        ),
+                      )
+                    : ListView.separated(
+                        padding: const EdgeInsets.only(bottom: 28),
+                        itemCount: controller.subscriptions.length,
+                        separatorBuilder: (_, _) => const SizedBox(height: 12),
+                        itemBuilder: (context, index) {
+                          final sub = controller.subscriptions[index];
+                          return _SubscriptionTile(
+                            sub: sub,
+                            controller: controller,
+                            onUpdate: () => _update(context, sub),
+                          );
+                        },
+                      ),
+              ),
+            ],
           ),
-          const SizedBox(height: 16),
-          const InfoBanner(
-            icon: Icons.info_outline_rounded,
-            message:
-                '订阅会自动识别 Base64 分享链接集合与 Clash YAML。'
-                'Clash YAML 目前只导入 proxies 节点，不导入 proxy-groups、rules 或远程 proxy-providers。'
-                '更新失败时会保留上一份可用节点。',
-            color: MyNetColors.cyan,
-          ),
-          const SizedBox(height: 16),
-          Expanded(
-            child: controller.subscriptions.isEmpty
-                ? EmptyState(
-                    icon: Icons.cloud_download_outlined,
-                    title: '还没有订阅',
-                    message:
-                        '添加服务商提供的订阅地址，云梭会解析 Base64 分享链接或 Clash YAML 中的节点。\n'
-                        '订阅地址中包含访问令牌，请只添加信任的来源。',
-                    action: FilledButton.icon(
-                      onPressed: controller.busy
-                          ? null
-                          : () => _addSubscription(context),
-                      icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('添加第一个订阅'),
-                    ),
-                  )
-                : ListView.separated(
-                    padding: const EdgeInsets.only(bottom: 28),
-                    itemCount: controller.subscriptions.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 12),
-                    itemBuilder: (context, index) {
-                      final sub = controller.subscriptions[index];
-                      return _SubscriptionTile(
-                        sub: sub,
-                        controller: controller,
-                        onUpdate: () => _update(context, sub),
-                      );
-                    },
-                  ),
-          ),
-        ],
-      ),
+        );
+      },
     );
   }
 }
@@ -341,12 +347,13 @@ class _AddSubscriptionDialogState extends State<_AddSubscriptionDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('添加订阅'),
-      content: SizedBox(
-        width: 520,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             TextField(
               controller: _name,
               decoration: const InputDecoration(
@@ -374,7 +381,8 @@ class _AddSubscriptionDialogState extends State<_AddSubscriptionDialog> {
                 style: const TextStyle(fontSize: 12, color: MyNetColors.red),
               ),
             ],
-          ],
+            ],
+          ),
         ),
       ),
       actions: [

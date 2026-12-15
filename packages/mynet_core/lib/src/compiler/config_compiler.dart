@@ -54,6 +54,7 @@ class ConfigCompiler {
     List<RuleSetEntry> ruleSets = const [],
     String? ruleSetsDirectory,
     List<String> tunExcludeAddresses = const [],
+    bool androidVpn = false,
   }) {
     final warnings = <String>[];
     _validatePort(settings.mixedPort, '本地代理端口');
@@ -85,6 +86,11 @@ class ConfigCompiler {
         (active!.protocol == ProxyProtocol.ssr ||
             active.protocol == ProxyProtocol.hysteria1);
     if (usesMihomo) {
+      if (androidVpn) {
+        throw const ConfigCompileException(
+          'Android 暂不支持 SSR / Hysteria v1 节点，请选择 sing-box 原生协议节点',
+        );
+      }
       if (upstreamPort == null || upstreamPort < 1 || upstreamPort > 65535) {
         throw const ConfigCompileException('SSR/Hysteria v1 节点需要有效的本地上游端口');
       }
@@ -110,7 +116,7 @@ class ConfigCompiler {
     outbounds.add({'type': 'direct', 'tag': 'direct'});
 
     final routeRules = <Map<String, dynamic>>[];
-    final isTun = settings.proxyMode == ProxyMode.tun;
+    final isTun = androidVpn || settings.proxyMode == ProxyMode.tun;
     if (isTun) {
       routeRules.add({'action': 'sniff'});
       routeRules.add({'protocol': 'dns', 'action': 'hijack-dns'});
@@ -123,8 +129,7 @@ class ConfigCompiler {
         if (!rule.enabled) continue;
         final value = rule.value.trim();
         if (value.isEmpty) continue;
-        if (rule.kind == RuleKind.processName &&
-            settings.proxyMode == ProxyMode.systemProxy) {
+        if (rule.kind == RuleKind.processName && !isTun) {
           warnings.add('系统代理模式无法按进程分流，已忽略规则：$value');
           continue;
         }
@@ -205,7 +210,7 @@ class ConfigCompiler {
       inbounds.add({
         'type': 'tun',
         'tag': 'tun-in',
-        'interface_name': settings.tun.interfaceName,
+        if (!androidVpn) 'interface_name': settings.tun.interfaceName,
         'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
         'mtu': settings.tun.mtu,
         'auto_route': autoRoute,
@@ -215,6 +220,8 @@ class ConfigCompiler {
           'route_exclude_address': [
             for (final address in tunExcludeAddresses) _asCidr(address),
           ],
+        if (androidVpn && settings.androidExcludePackages.isNotEmpty)
+          'exclude_package': List<String>.from(settings.androidExcludePackages),
       });
     }
 

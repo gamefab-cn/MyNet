@@ -7,6 +7,8 @@ import 'package:launch_at_startup/launch_at_startup.dart';
 import 'package:mynet_core/mynet_core.dart';
 import 'package:path/path.dart' as p;
 
+import 'platform/android_vpn_bridge.dart';
+import 'platform/app_platform.dart';
 import 'version.dart';
 
 /// Application state and orchestration for the MyNet desktop UI.
@@ -42,6 +44,8 @@ class AppController extends ChangeNotifier {
   late SubscriptionService subscriptionService;
   late RuleSetService ruleSetService;
   late UpdateService updateService;
+  final AndroidVpnBridge androidVpn = AndroidVpnBridge();
+  StreamSubscription<Map<String, dynamic>>? _androidEventsSub;
 
   bool _initialized = false;
   bool _busy = false;
@@ -123,14 +127,10 @@ class AppController extends ChangeNotifier {
     if (_initialized) return;
     final executable = File(Platform.resolvedExecutable);
     exeDirPath = exeDirOverride ?? executable.parent.path;
-    final override = Platform.environment['MYNET_DATA_DIR'];
-    final dataPath = (override != null && override.trim().isNotEmpty)
-        ? override
-        : dataDirOverride ??
-              // Flutter's Windows runner already uses <exe>/data for its own assets,
-              // so the portable MyNet data directory is named userdata instead.
-              p.join(exeDirPath, 'userdata');
-    dataDir = Directory(p.normalize(p.absolute(dataPath)));
+    dataDir = await AppPlatform.resolveDefaultDataDir(
+      exeDirPath: exeDirPath,
+      override: dataDirOverride,
+    );
     store = ConfigStore(dataDir);
     store.ensureLayout();
     store.ensureDefaults();
@@ -194,18 +194,23 @@ class AppController extends ChangeNotifier {
       ),
     );
     helper = HelperClient(dataDir: dataDir, helperExePath: helperPath);
-    try {
-      if (systemProxy.reconcileAtStartup()) {
-        _addLog('已恢复上次异常退出遗留的系统代理设置');
+    if (AppPlatform.isAndroid) {
+      settings.proxyMode = ProxyMode.tun;
+      _androidEventsSub = androidVpn.events.listen(_onAndroidVpnEvent);
+    } else {
+      try {
+        if (systemProxy.reconcileAtStartup()) {
+          _addLog('已恢复上次异常退出遗留的系统代理设置');
+        }
+      } catch (e) {
+        warnings.add('恢复系统代理失败：$e');
       }
-    } catch (e) {
-      warnings.add('恢复系统代理失败：$e');
-    }
-    if (File(
-      p.join(store.runtimeDir.path, 'killswitch_state.json'),
-    ).existsSync()) {
-      _killSwitchTripped = true;
-      error ??= '检测到上次 Kill Switch 阻断状态，请重新连接或解除阻断';
+      if (File(
+        p.join(store.runtimeDir.path, 'killswitch_state.json'),
+      ).existsSync()) {
+        _killSwitchTripped = true;
+        error ??= '检测到上次 Kill Switch 阻断状态，请重新连接或解除阻断';
+      }
     }
     _loadLogTail();
     _initialized = true;
@@ -214,8 +219,12 @@ class AppController extends ChangeNotifier {
     notifyListeners();
     // Run slow subprocess / IPC probes after the first frame so first-launch
     // antivirus scanning of sing-box.exe never blocks showing the UI.
-    unawaited(_loadCoreVersion());
-    unawaited(_reconcileHelperAtStartup());
+    if (AppPlatform.isAndroid) {
+      unawaited(_syncAndroidInitialState());
+    } else {
+      unawaited(_loadCoreVersion());
+      unawaited(_reconcileHelperAtStartup());
+    }
     _autoUpdateTimer = Timer.periodic(
       const Duration(minutes: 15),
       (_) => _autoUpdateDueSubscriptions(),
@@ -233,6 +242,63 @@ class AppController extends ChangeNotifier {
       _initialUpdateTimer = Timer(const Duration(seconds: 10), () {
         if (settings.autoCheckUpdates) checkForUpdates(silent: true);
       });
+    }
+  }
+
+  Future<void> _syncAndroidInitialState() async {
+    if (_disposed || _shuttingDown) return;
+    try {
+      final status = await androidVpn.getStatus();
+      if (_disposed || _shuttingDown) return;
+      final libboxVersion = status['libboxVersion']?.toString();
+      if (libboxVersion != null && libboxVersion.isNotEmpty) {
+        coreVersion = 'libbox $libboxVersion';
+      }
+      final running = status['running'] == true;
+      if (running) {
+        _connected = true;
+        _connectedMode = ProxyMode.tun;
+        _activeApiPort = settings.apiPort;
+        statusMessage = '已连接（Android VPN）';
+      }
+      _safeNotify();
+    } catch (_) {
+      // Ignore bridge probe failures during startup.
+    }
+  }
+
+  void _onAndroidVpnEvent(Map<String, dynamic> event) {
+    if (_disposed || _shuttingDown) return;
+    final type = event['type']?.toString();
+    if (type == 'log') {
+      final line = event['message']?.toString() ?? '';
+      if (line.isNotEmpty) _onCoreLog(line);
+      return;
+    }
+    if (type == 'state') {
+      final running = event['running'] == true;
+      final err = event['error']?.toString();
+      if (running) {
+        _connected = true;
+        _connectedMode = ProxyMode.tun;
+        error = null;
+        statusMessage = '已连接（Android VPN）';
+      } else {
+        final wasConnected = _connected;
+        _connected = false;
+        _connectedMode = null;
+        _activeApiPort = null;
+        _activeApiSecret = null;
+        if (err != null && err.isNotEmpty) {
+          error = err;
+          statusMessage = 'VPN 连接异常：$err';
+          _addLog('Android VPN 停止：$err');
+        } else if (wasConnected && !_busy) {
+          statusMessage = '未连接';
+          _addLog('Android VPN 已断开');
+        }
+      }
+      _safeNotify();
     }
   }
 
@@ -337,6 +403,7 @@ class AppController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _androidEventsSub?.cancel();
     _heartbeatTimer?.cancel();
     _autoUpdateTimer?.cancel();
     _initialSubTimer?.cancel();
@@ -462,6 +529,13 @@ class AppController extends ChangeNotifier {
     }
     _safeNotify();
     return failed;
+  }
+
+  Future<void> updateAndroidExcludePackages(List<String> packages) async {
+    settings.androidExcludePackages = List<String>.from(packages);
+    store.saveSettings(settings);
+    _markConfigDirty();
+    _safeNotify();
   }
 
   Future<void> updateDnsConfig(DnsConfig config) async {
@@ -772,6 +846,13 @@ class AppController extends ChangeNotifier {
       }
     }
     if (profile == null || !profile.enabled) return;
+    if (AppPlatform.isAndroid &&
+        (!_connected ||
+            profile.id != settings.activeProfileId ||
+            settings.routingMode == RoutingMode.direct)) {
+      _addLog('Android 端请先连接节点后再测速（仅支持对当前已连接节点测速）');
+      return;
+    }
     latencyTesting.add(profileId);
     latencyResults.remove(profileId);
     _safeNotify();
@@ -789,6 +870,18 @@ class AppController extends ChangeNotifier {
 
   Future<void> testAllLatencies() async {
     if (_busy || latencyBusy || _shuttingDown) return;
+    if (AppPlatform.isAndroid) {
+      final active = activeProfile;
+      if (_connected &&
+          active != null &&
+          active.enabled &&
+          settings.routingMode != RoutingMode.direct) {
+        await testLatency(active.id);
+      } else {
+        _addLog('Android 端请先连接节点后再测速（仅支持对当前已连接节点测速）');
+      }
+      return;
+    }
     final enabled = profiles.where((entry) => entry.enabled).toList();
     if (enabled.isEmpty) return;
     _latencyBatchRunning = true;
@@ -1067,6 +1160,10 @@ class AppController extends ChangeNotifier {
     statusMessage = '正在准备代理…';
     _safeNotify();
     try {
+      if (AppPlatform.isAndroid) {
+        await _connectAndroid();
+        return;
+      }
       if (!File(corePath).existsSync()) {
         throw ConfigCompileException('找不到 sing-box 核心：$corePath');
       }
@@ -1310,13 +1407,18 @@ class AppController extends ChangeNotifier {
     _updateProgress = null;
     if (!silent) _safeNotify();
     try {
-      final releases = await updateService.fetchGitHubReleases();
+      final releases = await updateService.fetchGitHubReleases(
+        platform: AppPlatform.isAndroid
+            ? UpdatePlatform.android
+            : UpdatePlatform.windows,
+      );
       availableReleases
         ..clear()
         ..addAll(releases);
       if (releases.isEmpty) {
         selectedReleaseVersion = null;
-        updateStatus = 'GitHub 仓库暂无可安装的 Windows 发布版本';
+        final label = AppPlatform.isAndroid ? 'Android' : 'Windows';
+        updateStatus = 'GitHub 仓库暂无可安装的 $label 发布版本';
       } else {
         if (selectedReleaseVersion == null ||
             !releases.any((r) => r.version == selectedReleaseVersion)) {
@@ -1369,6 +1471,14 @@ class AppController extends ChangeNotifier {
       updateStatus = '下载完成，准备安装…';
       _addLog('更新安装包已下载并通过 SHA-256 校验（v${manifest.version}）');
       _safeNotify();
+      if (AppPlatform.isAndroid) {
+        await _disconnectActive(notify: false);
+        await androidVpn.installApk(file.path);
+        updateStatus = '已拉起系统安装程序';
+        _updateBusy = false;
+        _safeNotify();
+        return true;
+      }
       await shutdown();
       await Process.start(file.path, [
         '/VERYSILENT',
@@ -1562,8 +1672,72 @@ class AppController extends ChangeNotifier {
     error = message;
   }
 
+  Future<void> _connectAndroid() async {
+    if (_connected) {
+      await _disconnectActive(notify: false);
+    } else {
+      await _safeStopResidual();
+    }
+    final active = activeProfile;
+    final secret = newSecret(24);
+    final compiled = const ConfigCompiler().compile(
+      settings: settings,
+      profiles: profiles,
+      routing: routing,
+      dns: dns,
+      apiSecret: secret,
+      ruleSets: ruleSets,
+      ruleSetsDirectory: p.join(dataDir.path, 'rule-sets'),
+      androidVpn: true,
+    );
+    final runtime = store.runtimeDir;
+    runtime.createSync(recursive: true);
+    final configFile = File(p.join(runtime.path, 'sing-box.json'));
+    _atomicWrite(configFile, compiled.json);
+
+    final checkError = await androidVpn.checkConfig(compiled.json);
+    if (checkError != null && checkError.trim().isNotEmpty) {
+      throw ConfigCompileException('sing-box 配置校验失败：$checkError');
+    }
+    final prepared = await androidVpn.prepareVpn();
+    if (!prepared) {
+      throw const ConfigCompileException('未授予 VPN 权限，无法启动代理');
+    }
+    await androidVpn.startVpn(
+      configJson: compiled.json,
+      profileName: active?.displayName ?? '直连模式',
+    );
+    _activeApiPort = settings.apiPort;
+    _activeApiSecret = secret;
+    _connected = true;
+    _connectedMode = ProxyMode.tun;
+    _killSwitchTripped = false;
+    _configDirty = false;
+    statusMessage = '已连接（Android VPN）';
+    _saveLastGood(compiled.json, settings, settings.apiPort, secret);
+    _addLog('Android VPN 已连接，路由：${settings.routingMode.name}');
+    for (final warning in compiled.warnings) {
+      _addLog('提示：$warning');
+    }
+  }
+
   Future<void> _disconnectActive({bool notify = true}) async {
     _heartbeatTimer?.cancel();
+    if (AppPlatform.isAndroid) {
+      try {
+        await androidVpn.stopVpn();
+      } catch (e) {
+        _addLog('停止 Android VPN 失败：$e');
+      }
+      _usingMihomo = false;
+      _activeApiPort = null;
+      _activeApiSecret = null;
+      _connected = false;
+      _connectedMode = null;
+      _killSwitchTripped = false;
+      if (notify) _safeNotify();
+      return;
+    }
     final mode = _connectedMode;
     if (mode == ProxyMode.tun || helper.hasSession) {
       try {
@@ -1599,6 +1773,16 @@ class AppController extends ChangeNotifier {
 
   Future<void> _safeStopResidual() async {
     _heartbeatTimer?.cancel();
+    if (AppPlatform.isAndroid) {
+      try {
+        await androidVpn.stopVpn();
+      } catch (_) {}
+      _usingMihomo = false;
+      _activeApiPort = null;
+      _activeApiSecret = null;
+      _killSwitchTripped = false;
+      return;
+    }
     try {
       await helper.stopIfRunning();
     } catch (_) {
@@ -1675,6 +1859,10 @@ class AppController extends ChangeNotifier {
   }
 
   Future<bool> _rollbackToLastGood() async {
+    if (AppPlatform.isAndroid) {
+      await _safeStopResidual();
+      return false;
+    }
     final runtime = store.runtimeDir;
     final config = File(p.join(runtime.path, 'last-good.json'));
     final metaFile = File(p.join(runtime.path, 'last-good-meta.json'));
@@ -1772,6 +1960,7 @@ class AppController extends ChangeNotifier {
   Future<void> shutdown() async {
     if (_shuttingDown) return;
     _shuttingDown = true;
+    _androidEventsSub?.cancel();
     _heartbeatTimer?.cancel();
     _autoUpdateTimer?.cancel();
     _initialSubTimer?.cancel();

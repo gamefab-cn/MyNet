@@ -1,4 +1,4 @@
-name: Windows Build & Release
+name: Build & Release (Windows + Android)
 
 on:
   push:
@@ -15,7 +15,7 @@ permissions:
   contents: write
 
 concurrency:
-  group: windows-build-${{ github.ref }}
+  group: yunsuo-build-${{ github.ref }}
   cancel-in-progress: true
 
 env:
@@ -192,7 +192,7 @@ jobs:
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: YunSuo-${{ steps.version.outputs.version }}-windows-x64
+          name: windows-dist
           path: |
             dist/YunSuo-*.zip
             dist/YunSuo-*.zip.sha256
@@ -200,14 +200,130 @@ jobs:
             dist/YunSuoSetup-*.exe.sha256
             dist/update.json
 
+  build-android:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Resolve app version
+        id: version
+        shell: bash
+        run: |
+          set -euo pipefail
+          APP_VER=$(grep -m1 '^version:' pubspec.yaml | sed -E 's/^version:\s*([0-9]+\.[0-9]+\.[0-9]+).*/\1/')
+          if [[ -z "$APP_VER" ]]; then
+            echo "Unable to parse version from pubspec.yaml" >&2
+            exit 1
+          fi
+          if [[ "${GITHUB_REF_TYPE:-}" == "tag" && "${GITHUB_REF_NAME:-}" =~ ^v(.+)$ ]]; then
+            REL_VER="${BASH_REMATCH[1]}"
+          else
+            REL_VER="$APP_VER"
+          fi
+          echo "version=$REL_VER" >> "$GITHUB_OUTPUT"
+          echo "Resolved version: $REL_VER"
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.24'
+
+      - name: Setup Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install Android NDK and platform tools
+        shell: bash
+        run: |
+          set -euo pipefail
+          yes | sdkmanager --licenses >/dev/null || true
+          sdkmanager "ndk;28.2.13676358" "platforms;android-36" "build-tools;36.0.0"
+          echo "ANDROID_NDK_HOME=$ANDROID_SDK_ROOT/ndk/28.2.13676358" >> "$GITHUB_ENV"
+
+      - name: Cache libbox.aar
+        id: libbox-cache
+        uses: actions/cache@v4
+        with:
+          path: android/app/libs/libbox.aar
+          key: libbox-v${{ env.SING_BOX_VERSION }}-android-v1
+
+      - name: Build libbox.aar
+        if: steps.libbox-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rm -rf /tmp/sing-box
+          git clone --depth 1 --branch "v${SING_BOX_VERSION}" https://github.com/SagerNet/sing-box.git /tmp/sing-box
+          go install -v github.com/sagernet/gomobile/cmd/gomobile@v0.1.13
+          go install -v github.com/sagernet/gomobile/cmd/gobind@v0.1.13
+          export PATH="$(go env GOPATH)/bin:$PATH"
+          gomobile init
+          pushd /tmp/sing-box >/dev/null
+          go run ./cmd/internal/build_libbox -target android -platform android/arm64,android/arm
+          popd >/dev/null
+          mkdir -p "$GITHUB_WORKSPACE/android/app/libs"
+          cp /tmp/sing-box/libbox.aar "$GITHUB_WORKSPACE/android/app/libs/libbox.aar"
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: 'stable'
+          cache: true
+
+      - name: Install dependencies and analyze
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter pub get
+          flutter analyze
+
+      - name: Build Android APKs
+        shell: bash
+        run: |
+          set -euo pipefail
+          flutter build apk --release --split-per-abi
+
+      - name: Package Android APKs and checksums
+        shell: bash
+        run: |
+          set -euo pipefail
+          VER="${{ steps.version.outputs.version }}"
+          rm -rf dist
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/app-arm64-v8a-release.apk "dist/YunSuo-${VER}-android-arm64-v8a.apk"
+          cp build/app/outputs/flutter-apk/app-armeabi-v7a-release.apk "dist/YunSuo-${VER}-android-armeabi-v7a.apk"
+          pushd dist >/dev/null
+          sha256sum "YunSuo-${VER}-android-arm64-v8a.apk" > "YunSuo-${VER}-android-arm64-v8a.apk.sha256"
+          sha256sum "YunSuo-${VER}-android-armeabi-v7a.apk" > "YunSuo-${VER}-android-armeabi-v7a.apk.sha256"
+          popd >/dev/null
+
+      - name: Upload Android artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: android-dist
+          path: |
+            dist/YunSuo-*.apk
+            dist/YunSuo-*.apk.sha256
+
+  publish-release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [build-windows, build-android]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: release-assets
+          merge-multiple: true
+
       - name: Publish GitHub Release
-        if: startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           generate_release_notes: true
-          files: |
-            dist/YunSuo-*.zip
-            dist/YunSuo-*.zip.sha256
-            dist/YunSuoSetup-*.exe
-            dist/YunSuoSetup-*.exe.sha256
-            dist/update.json
+          files: release-assets/*

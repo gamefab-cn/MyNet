@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mynet_core/mynet_core.dart';
 
 import '../../app_controller.dart';
+import '../../platform/app_platform.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
@@ -13,172 +14,179 @@ class RoutingPage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final ruleMode = controller.settings.routingMode == RoutingMode.rule;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(28, 24, 28, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          PageHeader(
-            title: '路由',
-            subtitle: '规则按从上到下的顺序匹配；编辑后在下次连接或重新连接时生效',
-            trailing: Row(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                OutlinedButton.icon(
-                  onPressed: () => _showRuleSetDialog(context),
-                  icon: const Icon(Icons.rule_folder_outlined, size: 17),
-                  label: const Text('规则集'),
-                ),
-                const SizedBox(width: 8),
-                FilledButton.icon(
-                  onPressed: () => _showAddRuleDialog(context),
-                  icon: const Icon(Icons.add_rounded, size: 18),
-                  label: const Text('添加规则'),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 18),
-          Panel(
-            padding: const EdgeInsets.all(18),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                const Text(
-                  '路由模式',
-                  style: TextStyle(
-                    fontSize: 12,
-                    fontWeight: FontWeight.w600,
-                    color: MyNetColors.textMuted,
-                  ),
-                ),
-                const SizedBox(height: 10),
-                Wrap(
-                  spacing: 16,
-                  runSpacing: 10,
-                  crossAxisAlignment: WrapCrossAlignment.center,
-                  children: [
-                    SegmentedButton<RoutingMode>(
-                      showSelectedIcon: false,
-                      segments: const [
-                        ButtonSegment(
-                          value: RoutingMode.rule,
-                          label: Text('规则'),
-                          icon: Icon(Icons.alt_route_rounded, size: 17),
-                        ),
-                        ButtonSegment(
-                          value: RoutingMode.global,
-                          label: Text('全局'),
-                          icon: Icon(Icons.public_rounded, size: 17),
-                        ),
-                        ButtonSegment(
-                          value: RoutingMode.direct,
-                          label: Text('直连'),
-                          icon: Icon(Icons.call_split_rounded, size: 17),
-                        ),
-                      ],
-                      selected: {controller.settings.routingMode},
-                      onSelectionChanged: (selection) {
-                        if (controller.busy) return;
-                        final mode = selection.first;
-                        if (mode != controller.settings.routingMode) {
-                          controller.setRoutingMode(mode);
-                        }
-                      },
-                    ),
-                    Text(
-                      switch (controller.settings.routingMode) {
-                        RoutingMode.rule => '按规则分流，未匹配流量走当前节点',
-                        RoutingMode.global => '所有流量都走当前节点',
-                        RoutingMode.direct => '所有流量直连，不使用代理节点',
-                      },
-                      style: const TextStyle(
-                        fontSize: 12.5,
-                        color: MyNetColors.textMuted,
-                      ),
-                    ),
-                  ],
-                ),
-                const SizedBox(height: 10),
-                Wrap(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 760;
+        final hPad = compact ? 16.0 : 28.0;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(hPad, compact ? 16 : 24, hPad, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              PageHeader(
+                title: '路由',
+                subtitle: '规则按从上到下的顺序匹配；编辑后在下次连接或重新连接时生效',
+                trailing: Wrap(
                   spacing: 8,
-                  runSpacing: 6,
-                  crossAxisAlignment: WrapCrossAlignment.center,
+                  runSpacing: 8,
                   children: [
-                    const Text(
-                      '全局快捷键：',
-                      style: TextStyle(
-                        fontSize: 11.5,
-                        color: MyNetColors.textMuted,
-                      ),
+                    OutlinedButton.icon(
+                      onPressed: () => _showRuleSetDialog(context),
+                      icon: const Icon(Icons.rule_folder_outlined, size: 17),
+                      label: const Text('规则集'),
                     ),
-                    for (final mode in RoutingMode.values)
-                      Pill(
-                        label:
-                            '${routingLabel(mode)} '
-                            '${controller.settings.routingHotkeys.forMode(mode).isEmpty ? '未设置' : controller.settings.routingHotkeys.forMode(mode)}',
-                        color:
-                            controller.settings.routingMode == mode
-                                ? MyNetColors.accent
-                                : MyNetColors.textMuted,
-                      ),
-                  ],
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 12),
-          const InfoBanner(
-            icon: Icons.rule_rounded,
-            color: MyNetColors.cyan,
-            message:
-                '规则模式内置“私有/局域网地址直连”，并优先于下方自定义规则。'
-                'TUN 模式还会自动嗅探协议并劫持 DNS；按进程名分流仅在 TUN 模式生效。',
-          ),
-          if (!ruleMode) ...[
-            const SizedBox(height: 12),
-            const InfoBanner(
-              icon: Icons.info_outline_rounded,
-              message: '当前不是规则模式，下方规则暂不生效。',
-              color: MyNetColors.orange,
-            ),
-          ],
-          const SizedBox(height: 14),
-          Expanded(
-            child: controller.routing.rules.isEmpty
-                ? EmptyState(
-                    icon: Icons.alt_route_rounded,
-                    title: '还没有自定义规则',
-                    message:
-                        '添加域名、IP 段、端口、进程或规则集匹配，决定它们走代理、直连还是阻断。\n'
-                        '未匹配的流量按“路由模式”的默认行为处理。',
-                    action: FilledButton.icon(
+                    FilledButton.icon(
                       onPressed: () => _showAddRuleDialog(context),
                       icon: const Icon(Icons.add_rounded, size: 18),
-                      label: const Text('添加第一条规则'),
+                      label: const Text('添加规则'),
                     ),
-                  )
-                : Opacity(
-                    opacity: ruleMode ? 1 : 0.55,
-                    child: ListView.separated(
-                      padding: const EdgeInsets.only(bottom: 28),
-                      itemCount: controller.routing.rules.length,
-                      separatorBuilder: (_, _) => const SizedBox(height: 8),
-                      itemBuilder: (context, index) {
-                        final rule = controller.routing.rules[index];
-                        return _RuleTile(
-                          rule: rule,
-                          index: index,
-                          total: controller.routing.rules.length,
-                          controller: controller,
-                          interactive: ruleMode,
-                        );
-                      },
+                  ],
+                ),
+              ),
+              const SizedBox(height: 18),
+              Panel(
+                padding: const EdgeInsets.all(18),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text(
+                      '路由模式',
+                      style: TextStyle(
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                        color: MyNetColors.textMuted,
+                      ),
                     ),
-                  ),
+                    const SizedBox(height: 10),
+                    Wrap(
+                      spacing: 16,
+                      runSpacing: 10,
+                      crossAxisAlignment: WrapCrossAlignment.center,
+                      children: [
+                        SegmentedButton<RoutingMode>(
+                          showSelectedIcon: false,
+                          segments: const [
+                            ButtonSegment(
+                              value: RoutingMode.rule,
+                              label: Text('规则'),
+                              icon: Icon(Icons.alt_route_rounded, size: 17),
+                            ),
+                            ButtonSegment(
+                              value: RoutingMode.global,
+                              label: Text('全局'),
+                              icon: Icon(Icons.public_rounded, size: 17),
+                            ),
+                            ButtonSegment(
+                              value: RoutingMode.direct,
+                              label: Text('直连'),
+                              icon: Icon(Icons.call_split_rounded, size: 17),
+                            ),
+                          ],
+                          selected: {controller.settings.routingMode},
+                          onSelectionChanged: (selection) {
+                            if (controller.busy) return;
+                            final mode = selection.first;
+                            if (mode != controller.settings.routingMode) {
+                              controller.setRoutingMode(mode);
+                            }
+                          },
+                        ),
+                        Text(
+                          switch (controller.settings.routingMode) {
+                            RoutingMode.rule => '按规则分流，未匹配流量走当前节点',
+                            RoutingMode.global => '所有流量都走当前节点',
+                            RoutingMode.direct => '所有流量直连，不使用代理节点',
+                          },
+                          style: const TextStyle(
+                            fontSize: 12.5,
+                            color: MyNetColors.textMuted,
+                          ),
+                        ),
+                      ],
+                    ),
+                    if (!AppPlatform.isMobile) ...[
+                      const SizedBox(height: 10),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
+                        children: [
+                          const Text(
+                            '全局快捷键：',
+                            style: TextStyle(
+                              fontSize: 11.5,
+                              color: MyNetColors.textMuted,
+                            ),
+                          ),
+                          for (final mode in RoutingMode.values)
+                            Pill(
+                              label:
+                                  '${routingLabel(mode)} '
+                                  '${controller.settings.routingHotkeys.forMode(mode).isEmpty ? '未设置' : controller.settings.routingHotkeys.forMode(mode)}',
+                              color: controller.settings.routingMode == mode
+                                  ? MyNetColors.accent
+                                  : MyNetColors.textMuted,
+                            ),
+                        ],
+                      ),
+                    ],
+                  ],
+                ),
+              ),
+              const SizedBox(height: 12),
+              const InfoBanner(
+                icon: Icons.rule_rounded,
+                color: MyNetColors.cyan,
+                message:
+                    '规则模式内置“私有/局域网地址直连”，并优先于下方自定义规则。'
+                    'TUN 模式还会自动嗅探协议并劫持 DNS；按进程名分流仅在 TUN 模式生效。',
+              ),
+              if (!ruleMode) ...[
+                const SizedBox(height: 12),
+                const InfoBanner(
+                  icon: Icons.info_outline_rounded,
+                  message: '当前不是规则模式，下方规则暂不生效。',
+                  color: MyNetColors.orange,
+                ),
+              ],
+              const SizedBox(height: 14),
+              Expanded(
+                child: controller.routing.rules.isEmpty
+                    ? EmptyState(
+                        icon: Icons.alt_route_rounded,
+                        title: '还没有自定义规则',
+                        message:
+                            '添加域名、IP 段、端口、进程或规则集匹配，决定它们走代理、直连还是阻断。\n'
+                            '未匹配的流量按“路由模式”的默认行为处理。',
+                        action: FilledButton.icon(
+                          onPressed: () => _showAddRuleDialog(context),
+                          icon: const Icon(Icons.add_rounded, size: 18),
+                          label: const Text('添加第一条规则'),
+                        ),
+                      )
+                    : Opacity(
+                        opacity: ruleMode ? 1 : 0.55,
+                        child: ListView.separated(
+                          padding: const EdgeInsets.only(bottom: 28),
+                          itemCount: controller.routing.rules.length,
+                          separatorBuilder: (_, _) => const SizedBox(height: 8),
+                          itemBuilder: (context, index) {
+                            final rule = controller.routing.rules[index];
+                            return _RuleTile(
+                              rule: rule,
+                              index: index,
+                              total: controller.routing.rules.length,
+                              controller: controller,
+                              interactive: ruleMode,
+                            );
+                          },
+                        ),
+                      ),
+              ),
+            ],
           ),
-        ],
-      ),
+        );
+      },
     );
   }
 
@@ -344,12 +352,13 @@ class _AddRuleDialogState extends State<_AddRuleDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       title: const Text('添加路由规则'),
-      content: SizedBox(
-        width: 520,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
             DropdownButtonFormField<RuleKind>(
               initialValue: _kind,
               decoration: const InputDecoration(labelText: '匹配类型'),
@@ -440,6 +449,7 @@ class _AddRuleDialogState extends State<_AddRuleDialog> {
               ),
             ],
           ],
+          ),
         ),
       ),
       actions: [
@@ -568,297 +578,289 @@ class _RuleSetManagerDialogState extends State<_RuleSetManagerDialog> {
     final entries = controller.ruleSets;
     return AlertDialog(
       title: const Text('规则集管理'),
-      content: SizedBox(
-        width: 780,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            const Text(
-              '下载并缓存 sing-box 的 .srs 二进制或 JSON source 规则集。'
-              '安全起见，提权助手只允许加载云梭规则集目录内的本地文件，不允许远程/内联规则集。',
-              style: TextStyle(
-                fontSize: 12,
-                color: MyNetColors.textMuted,
-                height: 1.4,
-              ),
-            ),
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: DropdownButtonFormField<RuleSetMirrorSource>(
-                    initialValue: _mirrorSource,
-                    isExpanded: true,
-                    dropdownColor: MyNetColors.panelElevated,
-                    decoration: const InputDecoration(
-                      labelText: '规则集镜像源',
-                      isDense: true,
-                    ),
-                    items: RuleSetMirrorSource.values
-                        .map(
-                          (source) => DropdownMenuItem(
-                            value: source,
-                            child: Text(
-                              source.label,
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 13),
-                            ),
-                          ),
-                        )
-                        .toList(),
-                    onChanged: _working
-                        ? null
-                        : (source) {
-                            if (source == null) return;
-                            setState(() {
-                              _mirrorSource = source;
-                              _applyPreset(_selectedPresetId, source);
-                            });
-                          },
-                  ),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 780),
+        child: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const Text(
+                '下载并缓存 sing-box 的 .srs 二进制或 JSON source 规则集。'
+                '安全起见，提权助手只允许加载云梭规则集目录内的本地文件，不允许远程/内联规则集。',
+                style: TextStyle(
+                  fontSize: 12,
+                  color: MyNetColors.textMuted,
+                  height: 1.4,
                 ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 3,
-                  child: DropdownButtonFormField<String?>(
-                    initialValue: _selectedPresetId,
-                    isExpanded: true,
-                    dropdownColor: MyNetColors.panelElevated,
-                    decoration: const InputDecoration(
-                      labelText: '默认规则集列表',
-                      isDense: true,
-                    ),
-                    items: [
-                      const DropdownMenuItem<String?>(
-                        value: null,
+              ),
+              const SizedBox(height: 14),
+              DropdownButtonFormField<RuleSetMirrorSource>(
+                initialValue: _mirrorSource,
+                isExpanded: true,
+                dropdownColor: MyNetColors.panelElevated,
+                decoration: const InputDecoration(
+                  labelText: '规则集镜像源',
+                  isDense: true,
+                ),
+                items: RuleSetMirrorSource.values
+                    .map(
+                      (source) => DropdownMenuItem(
+                        value: source,
                         child: Text(
-                          '自定义 URL（手动填写）',
-                          style: TextStyle(fontSize: 13),
+                          source.label,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontSize: 13),
                         ),
                       ),
-                      for (final preset in defaultRuleSetPresets)
-                        DropdownMenuItem<String?>(
-                          value: preset.id,
-                          child: Text(
-                            '${preset.name} · ${preset.description}',
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(fontSize: 13),
-                          ),
-                        ),
-                    ],
-                    onChanged: _working
-                        ? null
-                        : (presetId) {
-                            setState(() {
-                              _selectedPresetId = presetId;
-                              _error = null;
-                              if (presetId != null) {
-                                _applyPreset(presetId, _mirrorSource);
-                              }
-                            });
-                          },
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  flex: 2,
-                  child: TextField(
-                    controller: _name,
-                    decoration: const InputDecoration(
-                      labelText: '名称（可选）',
-                      hintText: '例如：geosite-cn',
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                Expanded(
-                  flex: 5,
-                  child: TextField(
-                    controller: _url,
-                    decoration: const InputDecoration(
-                      labelText: '规则集 URL',
-                      hintText: 'https://.../geosite-cn.srs',
-                      isDense: true,
-                    ),
-                  ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 10),
-            Row(
-              children: [
-                Expanded(
-                  child: TextField(
-                    controller: _sha256,
-                    decoration: const InputDecoration(
-                      labelText: '期望的 SHA-256（可选，留空则不固定哈希）',
-                      isDense: true,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 10),
-                FilledButton.icon(
-                  onPressed: _working || controller.busy ? null : _add,
-                  icon: _working
-                      ? const SizedBox(
-                          width: 14,
-                          height: 14,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        )
-                      : const Icon(Icons.download_rounded, size: 17),
-                  label: Text(_working ? '处理中…' : '添加并下载'),
-                ),
-              ],
-            ),
-            if (_error != null) ...[
-              const SizedBox(height: 10),
-              Text(
-                _error!,
-                style: const TextStyle(fontSize: 12, color: MyNetColors.red),
+                    )
+                    .toList(),
+                onChanged: _working
+                    ? null
+                    : (source) {
+                        if (source == null) return;
+                        setState(() {
+                          _mirrorSource = source;
+                          _applyPreset(_selectedPresetId, source);
+                        });
+                      },
               ),
-            ],
-            const SizedBox(height: 12),
-            const Divider(height: 1),
-            const SizedBox(height: 10),
-            if (entries.isEmpty)
-              const Padding(
-                padding: EdgeInsets.symmetric(vertical: 28),
-                child: Center(
-                  child: Text(
-                    '还没有规则集。可在路由规则中通过“规则集”类型引用已下载的规则集。',
-                    style: TextStyle(
-                      fontSize: 12.5,
-                      color: MyNetColors.textMuted,
+              const SizedBox(height: 10),
+              DropdownButtonFormField<String?>(
+                initialValue: _selectedPresetId,
+                isExpanded: true,
+                dropdownColor: MyNetColors.panelElevated,
+                decoration: const InputDecoration(
+                  labelText: '默认规则集列表',
+                  isDense: true,
+                ),
+                items: [
+                  const DropdownMenuItem<String?>(
+                    value: null,
+                    child: Text(
+                      '自定义 URL（手动填写）',
+                      style: TextStyle(fontSize: 13),
                     ),
                   ),
-                ),
-              )
-            else
-              SizedBox(
-                height: 290,
-                child: ListView.separated(
-                  shrinkWrap: true,
-                  itemCount: entries.length,
-                  separatorBuilder: (_, _) => const SizedBox(height: 8),
-                  itemBuilder: (context, index) {
-                    final entry = entries[index];
-                    return Container(
-                      padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-                      decoration: BoxDecoration(
-                        color: MyNetColors.background.withValues(alpha: 0.4),
-                        borderRadius: BorderRadius.circular(10),
-                        border: Border.all(color: MyNetColors.border),
+                  for (final preset in defaultRuleSetPresets)
+                    DropdownMenuItem<String?>(
+                      value: preset.id,
+                      child: Text(
+                        '${preset.name} · ${preset.description}',
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 13),
                       ),
-                      child: Row(
-                        children: [
-                          Switch(
-                            value: entry.enabled,
-                            onChanged: _working
-                                ? null
-                                : (value) async {
-                                    await controller.toggleRuleSetEnabled(
-                                      entry.id,
-                                      value,
-                                    );
-                                    if (mounted) setState(() {});
-                                  },
-                          ),
-                          const SizedBox(width: 8),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        entry.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 13,
-                                          fontWeight: FontWeight.w600,
-                                          color: MyNetColors.text,
+                    ),
+                ],
+                onChanged: _working
+                    ? null
+                    : (presetId) {
+                        setState(() {
+                          _selectedPresetId = presetId;
+                          _error = null;
+                          if (presetId != null) {
+                            _applyPreset(presetId, _mirrorSource);
+                          }
+                        });
+                      },
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    flex: 2,
+                    child: TextField(
+                      controller: _name,
+                      decoration: const InputDecoration(
+                        labelText: '名称（可选）',
+                        hintText: '例如：geosite-cn',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    flex: 5,
+                    child: TextField(
+                      controller: _url,
+                      decoration: const InputDecoration(
+                        labelText: '规则集 URL',
+                        hintText: 'https://.../geosite-cn.srs',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+              const SizedBox(height: 10),
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: _sha256,
+                      decoration: const InputDecoration(
+                        labelText: '期望的 SHA-256（可选，留空则不固定哈希）',
+                        isDense: true,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 10),
+                  FilledButton.icon(
+                    onPressed: _working || controller.busy ? null : _add,
+                    icon: _working
+                        ? const SizedBox(
+                            width: 14,
+                            height: 14,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          )
+                        : const Icon(Icons.download_rounded, size: 17),
+                    label: Text(_working ? '处理中…' : '添加并下载'),
+                  ),
+                ],
+              ),
+              if (_error != null) ...[
+                const SizedBox(height: 10),
+                Text(
+                  _error!,
+                  style: const TextStyle(fontSize: 12, color: MyNetColors.red),
+                ),
+              ],
+              const SizedBox(height: 12),
+              const Divider(height: 1),
+              const SizedBox(height: 10),
+              if (entries.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.symmetric(vertical: 28),
+                  child: Center(
+                    child: Text(
+                      '还没有规则集。可在路由规则中通过“规则集”类型引用已下载的规则集。',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: MyNetColors.textMuted,
+                      ),
+                    ),
+                  ),
+                )
+              else
+                SizedBox(
+                  height: 240,
+                  child: ListView.separated(
+                    shrinkWrap: true,
+                    itemCount: entries.length,
+                    separatorBuilder: (_, _) => const SizedBox(height: 8),
+                    itemBuilder: (context, index) {
+                      final entry = entries[index];
+                      return Container(
+                        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+                        decoration: BoxDecoration(
+                          color: MyNetColors.background.withValues(alpha: 0.4),
+                          borderRadius: BorderRadius.circular(10),
+                          border: Border.all(color: MyNetColors.border),
+                        ),
+                        child: Row(
+                          children: [
+                            Switch(
+                              value: entry.enabled,
+                              onChanged: _working
+                                  ? null
+                                  : (value) async {
+                                      await controller.toggleRuleSetEnabled(
+                                        entry.id,
+                                        value,
+                                      );
+                                      if (mounted) setState(() {});
+                                    },
+                            ),
+                            const SizedBox(width: 8),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Flexible(
+                                        child: Text(
+                                          entry.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: const TextStyle(
+                                            fontSize: 13,
+                                            fontWeight: FontWeight.w600,
+                                            color: MyNetColors.text,
+                                          ),
                                         ),
                                       ),
-                                    ),
-                                    const SizedBox(width: 8),
-                                    Pill(
-                                      label: switch (entry.format) {
-                                        'binary' => 'SRS',
-                                        'source' => 'JSON',
-                                        _ => '未知',
-                                      },
-                                      color: MyNetColors.cyan,
-                                    ),
-                                  ],
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  LogRedactor.redactUrl(entry.url),
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: MyNetColors.textMuted,
-                                    fontFamily: 'Consolas',
+                                      const SizedBox(width: 8),
+                                      Pill(
+                                        label: switch (entry.format) {
+                                          'binary' => 'SRS',
+                                          'source' => 'JSON',
+                                          _ => '未知',
+                                        },
+                                        color: MyNetColors.cyan,
+                                      ),
+                                    ],
                                   ),
-                                ),
-                                const SizedBox(height: 3),
-                                Text(
-                                  '上次更新：${formatTimestamp(entry.lastUpdatedAt)}',
-                                  style: const TextStyle(
-                                    fontSize: 11,
-                                    color: MyNetColors.textMuted,
-                                  ),
-                                ),
-                                if (entry.lastError != null) ...[
-                                  const SizedBox(height: 4),
+                                  const SizedBox(height: 3),
                                   Text(
-                                    entry.lastError!,
-                                    maxLines: 2,
+                                    LogRedactor.redactUrl(entry.url),
+                                    maxLines: 1,
                                     overflow: TextOverflow.ellipsis,
                                     style: const TextStyle(
                                       fontSize: 11,
-                                      color: MyNetColors.orange,
+                                      color: MyNetColors.textMuted,
+                                      fontFamily: 'Consolas',
                                     ),
                                   ),
+                                  const SizedBox(height: 3),
+                                  Text(
+                                    '上次更新：${formatTimestamp(entry.lastUpdatedAt)}',
+                                    style: const TextStyle(
+                                      fontSize: 11,
+                                      color: MyNetColors.textMuted,
+                                    ),
+                                  ),
+                                  if (entry.lastError != null) ...[
+                                    const SizedBox(height: 4),
+                                    Text(
+                                      entry.lastError!,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: MyNetColors.orange,
+                                      ),
+                                    ),
+                                  ],
                                 ],
-                              ],
+                              ),
                             ),
-                          ),
-                          IconButton(
-                            tooltip: '更新',
-                            onPressed: _working || controller.busy
-                                ? null
-                                : () => _update(entry),
-                            icon: const Icon(Icons.refresh_rounded, size: 19),
-                          ),
-                          IconButton(
-                            tooltip: '删除',
-                            onPressed: _working || controller.busy
-                                ? null
-                                : () => _delete(entry),
-                            icon: const Icon(
-                              Icons.delete_outline_rounded,
-                              size: 19,
-                              color: MyNetColors.textMuted,
+                            IconButton(
+                              tooltip: '更新',
+                              onPressed: _working || controller.busy
+                                  ? null
+                                  : () => _update(entry),
+                              icon: const Icon(Icons.refresh_rounded, size: 19),
                             ),
-                          ),
-                        ],
-                      ),
-                    );
-                  },
+                            IconButton(
+                              tooltip: '删除',
+                              onPressed: _working || controller.busy
+                                  ? null
+                                  : () => _delete(entry),
+                              icon: const Icon(
+                                Icons.delete_outline_rounded,
+                                size: 19,
+                                color: MyNetColors.textMuted,
+                              ),
+                            ),
+                          ],
+                        ),
+                      );
+                    },
+                  ),
                 ),
-              ),
-          ],
+            ],
+          ),
         ),
       ),
       actions: [

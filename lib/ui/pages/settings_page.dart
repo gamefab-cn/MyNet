@@ -5,6 +5,8 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mynet_core/mynet_core.dart';
 
 import '../../app_controller.dart';
+import '../../platform/android_vpn_bridge.dart';
+import '../../platform/app_platform.dart';
 import '../../version.dart';
 import '../theme.dart';
 import '../widgets.dart';
@@ -396,511 +398,781 @@ class _SettingsPageState extends State<SettingsPage> {
     final confirmed = await showConfirmDialog(
       context,
       title: '安装版本 v${target.version}',
-      message:
-          '云梭会从 GitHub（${UpdateService.githubRepo}）下载 v${target.version} 安装包并校验 SHA-256，'
-          '随后断开当前连接、退出程序并启动静默安装。是否继续？',
+      message: AppPlatform.isAndroid
+          ? '云梭会从 GitHub（${UpdateService.githubRepo}）下载 v${target.version} APK 并校验 SHA-256，'
+                '随后调起系统安装器完成更新。是否继续？'
+          : '云梭会从 GitHub（${UpdateService.githubRepo}）下载 v${target.version} 安装包并校验 SHA-256，'
+                '随后断开当前连接、退出程序并启动静默安装。是否继续？',
       confirmLabel: '下载并安装',
     );
     if (!confirmed || !mounted) return;
     final started = await controller.downloadAndInstallUpdate(target: target);
     if (!mounted) return;
     if (started) {
-      await widget.onExit();
+      if (AppPlatform.isAndroid) {
+        showAppSnack(context, '已拉起系统安装程序');
+      } else {
+        await widget.onExit();
+      }
     } else {
       showAppSnack(context, controller.updateError ?? '更新失败', error: true);
     }
   }
 
+  Future<void> _pickAndroidExcludeApps() async {
+    List<InstalledAppInfo> apps;
+    try {
+      apps = await controller.androidVpn.listInstalledApps();
+    } catch (e) {
+      if (mounted) {
+        showAppSnack(context, '读取应用列表失败：$e', error: true);
+      }
+      return;
+    }
+    if (!mounted) return;
+    if (apps.isEmpty) {
+      showAppSnack(context, '未读取到可绕过的已安装应用');
+      return;
+    }
+
+    final selected = controller.settings.androidExcludePackages.toSet();
+    var query = '';
+    final result = await showDialog<List<String>>(
+      context: context,
+      builder: (dialogContext) {
+        return StatefulBuilder(
+          builder: (context, setDialogState) {
+            final filtered = apps.where((app) {
+              if (query.isEmpty) return true;
+              return app.label.toLowerCase().contains(query) ||
+                  app.packageName.toLowerCase().contains(query);
+            }).toList();
+            return AlertDialog(
+              backgroundColor: MyNetColors.panelElevated,
+              title: Text('分应用绕过 VPN（已选 ${selected.length}）'),
+              content: ConstrainedBox(
+                constraints: const BoxConstraints(
+                  maxWidth: 460,
+                  maxHeight: 480,
+                ),
+                child: SizedBox(
+                  width: double.maxFinite,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      TextField(
+                        decoration: _decoration('搜索应用名称或包名'),
+                        onChanged: (value) {
+                          setDialogState(
+                            () => query = value.trim().toLowerCase(),
+                          );
+                        },
+                      ),
+                      const SizedBox(height: 10),
+                      Expanded(
+                        child: filtered.isEmpty
+                            ? const Center(
+                                child: Text(
+                                  '没有匹配的应用',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: MyNetColors.textMuted,
+                                  ),
+                                ),
+                              )
+                            : ListView.builder(
+                                itemCount: filtered.length,
+                                itemBuilder: (context, index) {
+                                  final app = filtered[index];
+                                  final checked = selected.contains(
+                                    app.packageName,
+                                  );
+                                  return CheckboxListTile(
+                                    dense: true,
+                                    contentPadding: EdgeInsets.zero,
+                                    value: checked,
+                                    title: Text(
+                                      app.label,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(fontSize: 13),
+                                    ),
+                                    subtitle: Text(
+                                      app.packageName,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: MyNetColors.textMuted,
+                                      ),
+                                    ),
+                                    onChanged: (value) {
+                                      setDialogState(() {
+                                        if (value == true) {
+                                          selected.add(app.packageName);
+                                        } else {
+                                          selected.remove(app.packageName);
+                                        }
+                                      });
+                                    },
+                                  );
+                                },
+                              ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              actions: [
+                TextButton(
+                  onPressed: () => setDialogState(() => selected.clear()),
+                  child: const Text('清空'),
+                ),
+                TextButton(
+                  onPressed: () => Navigator.of(dialogContext).pop(),
+                  child: const Text('取消'),
+                ),
+                FilledButton(
+                  onPressed: () => Navigator.of(
+                    dialogContext,
+                  ).pop(selected.toList()..sort()),
+                  child: const Text('保存'),
+                ),
+              ],
+            );
+          },
+        );
+      },
+    );
+    if (result == null || !mounted) return;
+    await controller.updateAndroidExcludePackages(result);
+    if (!mounted) return;
+    setState(() {});
+    showAppSnack(context, '分应用设置已保存，重新连接后生效');
+  }
+
   @override
   Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(28, 24, 28, 0),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          const PageHeader(title: '设置', subtitle: '网络、TUN、DNS、核心与日志'),
-          const SizedBox(height: 16),
-          Expanded(
-            child: ListView(
-              padding: const EdgeInsets.only(bottom: 32),
-              children: [
-                _section(
-                  title: '常规',
-                  child: Column(
-                    children: [
-                      _toggleRow(
-                        title: '关闭窗口时最小化到托盘',
-                        subtitle: '关闭后仍保持连接；请从托盘菜单退出云梭以恢复系统代理。',
-                        value: controller.settings.closeToTray,
-                        onChanged: (value) async {
-                          await controller.updateBaseSettings(
-                            closeToTray: value,
-                          );
-                          if (mounted) setState(() {});
-                        },
-                      ),
-                      const SizedBox(height: 6),
-                      _toggleRow(
-                        title: '登录 Windows 后自动启动',
-                        subtitle: '仅写入当前用户启动项，不会安装系统服务。',
-                        value: controller.settings.launchAtStartup,
-                        onChanged: (value) async {
-                          final messenger = ScaffoldMessenger.maybeOf(context);
-                          try {
-                            await controller.setLaunchAtStartup(value);
-                            if (mounted) setState(() {});
-                          } catch (e) {
-                            messenger
-                              ?..hideCurrentSnackBar()
-                              ..showSnackBar(
-                                SnackBar(
-                                  content: Text('$e'),
-                                  backgroundColor: const Color(0xFF3A1820),
-                                ),
-                              );
-                          }
-                        },
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 700;
+        final horizontal = compact ? 16.0 : 28.0;
+        final top = compact ? 16.0 : 24.0;
+        return Padding(
+          padding: EdgeInsets.fromLTRB(horizontal, top, horizontal, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              const PageHeader(title: '设置', subtitle: '网络、TUN、DNS、核心与日志'),
+              const SizedBox(height: 16),
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.only(bottom: 32),
+                  children: [
+                    _section(
+                      title: '常规',
+                      child: Column(
                         children: [
-                          const SizedBox(
-                            width: 72,
+                          if (!AppPlatform.isAndroid) ...[
+                            _toggleRow(
+                              title: '关闭窗口时最小化到托盘',
+                              subtitle: '关闭后仍保持连接；请从托盘菜单退出云梭以恢复系统代理。',
+                              value: controller.settings.closeToTray,
+                              onChanged: (value) async {
+                                await controller.updateBaseSettings(
+                                  closeToTray: value,
+                                );
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                            const SizedBox(height: 6),
+                            _toggleRow(
+                              title: '登录 Windows 后自动启动',
+                              subtitle: '仅写入当前用户启动项，不会安装系统服务。',
+                              value: controller.settings.launchAtStartup,
+                              onChanged: (value) async {
+                                final messenger = ScaffoldMessenger.maybeOf(
+                                  context,
+                                );
+                                try {
+                                  await controller.setLaunchAtStartup(value);
+                                  if (mounted) setState(() {});
+                                } catch (e) {
+                                  messenger
+                                    ?..hideCurrentSnackBar()
+                                    ..showSnackBar(
+                                      SnackBar(
+                                        content: Text('$e'),
+                                        backgroundColor: const Color(
+                                          0xFF3A1820,
+                                        ),
+                                      ),
+                                    );
+                                }
+                              },
+                            ),
+                            const SizedBox(height: 14),
+                          ],
+                          Row(
+                            children: [
+                              const SizedBox(
+                                width: 72,
+                                child: Text(
+                                  '数据目录',
+                                  style: TextStyle(
+                                    fontSize: 12,
+                                    color: MyNetColors.textMuted,
+                                  ),
+                                ),
+                              ),
+                              Expanded(
+                                child: CopyableText(controller.dataDirPath),
+                              ),
+                              if (!AppPlatform.isAndroid) ...[
+                                const SizedBox(width: 8),
+                                OutlinedButton.icon(
+                                  onPressed: _openDataDir,
+                                  icon: const Icon(
+                                    Icons.folder_open_rounded,
+                                    size: 16,
+                                  ),
+                                  label: const Text('打开'),
+                                ),
+                              ],
+                            ],
+                          ),
+                          const SizedBox(height: 8),
+                          Align(
+                            alignment: Alignment.centerLeft,
                             child: Text(
-                              '数据目录',
-                              style: TextStyle(
-                                fontSize: 12,
+                              AppPlatform.isAndroid
+                                  ? 'Android 应用私有目录：配置以明文 JSON 存储在应用沙盒中。'
+                                  : '便携模式：userdata 目录与程序放在一起，全部为明文 JSON。',
+                              style: const TextStyle(
+                                fontSize: 11.5,
                                 color: MyNetColors.textMuted,
                               ),
                             ),
                           ),
-                          Expanded(child: CopyableText(controller.dataDirPath)),
-                          const SizedBox(width: 8),
-                          OutlinedButton.icon(
-                            onPressed: _openDataDir,
-                            icon: const Icon(
-                              Icons.folder_open_rounded,
-                              size: 16,
-                            ),
-                            label: const Text('打开'),
-                          ),
                         ],
                       ),
-                      const SizedBox(height: 8),
-                      const Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          '便携模式：userdata 目录与程序放在一起，全部为明文 JSON。',
+                    ),
+                    if (!AppPlatform.isMobile) ...[
+                      const SizedBox(height: 14),
+                      _section(
+                        title: '路由模式快捷键',
+                        trailing: const Text(
+                          '全局生效 · 点击输入框后按下组合键设置',
                           style: TextStyle(
                             fontSize: 11.5,
                             color: MyNetColors.textMuted,
                           ),
                         ),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            for (final mode in RoutingMode.values) ...[
+                              _hotkeyRow(mode),
+                              if (mode != RoutingMode.direct)
+                                const SizedBox(height: 10),
+                            ],
+                            const SizedBox(height: 14),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: _resetDefaultHotkeys,
+                                  icon: const Icon(
+                                    Icons.restart_alt_rounded,
+                                    size: 17,
+                                  ),
+                                  label: const Text('恢复默认'),
+                                ),
+                                FilledButton.icon(
+                                  onPressed: _saveHotkeys,
+                                  icon: const Icon(
+                                    Icons.keyboard_rounded,
+                                    size: 17,
+                                  ),
+                                  label: const Text('保存快捷键'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
                       ),
                     ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _section(
-                  title: '路由模式快捷键',
-                  trailing: const Text(
-                    '全局生效 · 点击输入框后按下组合键设置',
-                    style: TextStyle(
-                      fontSize: 11.5,
-                      color: MyNetColors.textMuted,
+                    const SizedBox(height: 14),
+                    _section(
+                      title: '本机代理与日志',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          _responsiveFields(compact, [
+                            (
+                              flex: 1,
+                              width: null,
+                              child: TextField(
+                                controller: _mixedPort,
+                                keyboardType: TextInputType.number,
+                                decoration: _decoration('混合代理端口'),
+                              ),
+                            ),
+                            (
+                              flex: 1,
+                              width: null,
+                              child: TextField(
+                                controller: _apiPort,
+                                keyboardType: TextInputType.number,
+                                decoration: _decoration('本地控制 API 端口'),
+                              ),
+                            ),
+                            (
+                              flex: 1,
+                              width: 150,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _logLevel,
+                                decoration: _decoration('日志级别'),
+                                dropdownColor: MyNetColors.panelElevated,
+                                items:
+                                    const [
+                                          'error',
+                                          'warn',
+                                          'info',
+                                          'debug',
+                                          'trace',
+                                        ]
+                                        .map(
+                                          (value) => DropdownMenuItem(
+                                            value: value,
+                                            child: Text(value),
+                                          ),
+                                        )
+                                        .toList(),
+                                onChanged: (value) {
+                                  if (value != null) {
+                                    setState(() => _logLevel = value);
+                                  }
+                                },
+                              ),
+                            ),
+                          ]),
+                          if (!AppPlatform.isAndroid) ...[
+                            const SizedBox(height: 12),
+                            TextField(
+                              controller: _bypass,
+                              decoration: _decoration(
+                                '系统代理绕过列表（ProxyOverride）',
+                                hint:
+                                    '<local>;localhost;127.0.0.1;10.*;192.168.*',
+                              ),
+                            ),
+                          ],
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton(
+                              onPressed: controller.busy ? null : _saveNetwork,
+                              child: const Text('保存网络设置'),
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
-                  ),
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      for (final mode in RoutingMode.values) ...[
-                        _hotkeyRow(mode),
-                        if (mode != RoutingMode.direct)
+                    const SizedBox(height: 14),
+                    _section(
+                      title: 'TUN',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          InfoBanner(
+                            icon: Icons.admin_panel_settings_outlined,
+                            message: AppPlatform.isAndroid
+                                ? 'Android 通过 VpnService 创建本地 TUN 网卡接管设备流量；首次连接需在系统弹窗中授予 VPN 权限。'
+                                : 'TUN 需要管理员权限：首次启用时弹出 UAC，退出后不安装常驻服务。'
+                                      'TUN 与系统代理模式互斥，切换模式会自动重新连接。',
+                            color: MyNetColors.cyan,
+                          ),
+                          const SizedBox(height: 14),
+                          _responsiveFields(compact, [
+                            if (!AppPlatform.isAndroid)
+                              (
+                                flex: 1,
+                                width: null,
+                                child: TextField(
+                                  controller: _tunInterface,
+                                  decoration: _decoration('虚拟网卡名称'),
+                                ),
+                              ),
+                            (
+                              flex: 1,
+                              width: AppPlatform.isAndroid ? null : 140,
+                              child: TextField(
+                                controller: _tunMtu,
+                                keyboardType: TextInputType.number,
+                                decoration: _decoration('MTU'),
+                              ),
+                            ),
+                            (
+                              flex: 1,
+                              width: AppPlatform.isAndroid ? null : 190,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _tunStack,
+                                decoration: _decoration('协议栈'),
+                                dropdownColor: MyNetColors.panelElevated,
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'system',
+                                    child: Text('system'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'gvisor',
+                                    child: Text('gvisor'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'mixed',
+                                    child: Text('mixed'),
+                                  ),
+                                ],
+                                onChanged: (value) {
+                                  if (value != null) {
+                                    setState(() => _tunStack = value);
+                                  }
+                                },
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 12),
+                          _toggleRow(
+                            title: '自动路由',
+                            subtitle: '由 sing-box 接管系统路由表。',
+                            value: _tunAutoRoute,
+                            onChanged: (value) {
+                              setState(() {
+                                _tunAutoRoute = value;
+                                if (!value) _tunStrictRoute = false;
+                              });
+                            },
+                          ),
+                          _toggleRow(
+                            title: '严格路由',
+                            subtitle: '增强防泄漏，可能影响局域网发现类应用。',
+                            value: _tunStrictRoute,
+                            onChanged: _tunAutoRoute
+                                ? (value) =>
+                                      setState(() => _tunStrictRoute = value)
+                                : null,
+                          ),
+                          if (!AppPlatform.isAndroid)
+                            _toggleRow(
+                              title: 'Kill Switch（仅 TUN 模式生效）',
+                              subtitle:
+                                  'TUN 核心异常退出或 UI 失联时，由提权助手添加 Windows 防火墙出站阻断规则，'
+                                  '防止流量绕过代理直连；正常断开、退出或重新连接时自动清除。',
+                              value: controller.settings.killSwitch,
+                              onChanged: (value) async {
+                                await controller.updateBaseSettings(
+                                  killSwitch: value,
+                                );
+                                if (mounted) setState(() {});
+                              },
+                            ),
+                          const SizedBox(height: 4),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton(
+                              onPressed: controller.busy ? null : _saveTun,
+                              child: const Text('保存 TUN 设置'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    if (AppPlatform.isAndroid) ...[
+                      const SizedBox(height: 14),
+                      _section(
+                        title: '分应用代理（绕过 VPN）',
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              controller
+                                      .settings
+                                      .androidExcludePackages
+                                      .isEmpty
+                                  ? '未排除任何应用（全部应用流量走 VPN；云梭自身始终自动绕过）。'
+                                  : '已排除 ${controller.settings.androidExcludePackages.length} 个应用直接连接，不经过 VPN 隧道。',
+                              style: const TextStyle(
+                                fontSize: 12,
+                                color: MyNetColors.textMuted,
+                                height: 1.4,
+                              ),
+                            ),
+                            if (controller
+                                .settings
+                                .androidExcludePackages
+                                .isNotEmpty) ...[
+                              const SizedBox(height: 10),
+                              Wrap(
+                                spacing: 6,
+                                runSpacing: 6,
+                                children: [
+                                  for (final pkg
+                                      in controller
+                                          .settings
+                                          .androidExcludePackages
+                                          .take(8))
+                                    Pill(
+                                      label: pkg,
+                                      color: MyNetColors.accent,
+                                    ),
+                                  if (controller
+                                          .settings
+                                          .androidExcludePackages
+                                          .length >
+                                      8)
+                                    Pill(
+                                      label:
+                                          '+${controller.settings.androidExcludePackages.length - 8}',
+                                      color: MyNetColors.textMuted,
+                                    ),
+                                ],
+                              ),
+                            ],
+                            const SizedBox(height: 12),
+                            Wrap(
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: [
+                                FilledButton.icon(
+                                  onPressed: controller.busy
+                                      ? null
+                                      : _pickAndroidExcludeApps,
+                                  icon: const Icon(
+                                    Icons.apps_rounded,
+                                    size: 17,
+                                  ),
+                                  label: const Text('选择绕过应用'),
+                                ),
+                                OutlinedButton.icon(
+                                  onPressed: () =>
+                                      controller.androidVpn.openVpnSettings(),
+                                  icon: const Icon(
+                                    Icons.settings_ethernet_rounded,
+                                    size: 17,
+                                  ),
+                                  label: const Text('系统 VPN 设置'),
+                                ),
+                              ],
+                            ),
+                          ],
+                        ),
+                      ),
+                    ],
+                    const SizedBox(height: 14),
+                    _section(
+                      title: 'DNS',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            '远程 DNS 通过当前代理访问，避免 TUN 模式下 DNS 泄漏；'
+                            '直连 DNS 用于解析代理服务器地址及直连模式。'
+                            'TUN 模式可启用 fake-ip，由核心分配虚拟地址并按域名分流。',
+                            style: TextStyle(
+                              fontSize: 12,
+                              color: MyNetColors.textMuted,
+                              height: 1.4,
+                            ),
+                          ),
+                          const SizedBox(height: 14),
+                          _responsiveFields(compact, [
+                            (
+                              flex: 3,
+                              width: null,
+                              child: TextField(
+                                controller: _remoteServer,
+                                decoration: _decoration('远程 DoH 服务器 IP/域名'),
+                              ),
+                            ),
+                            (
+                              flex: 1,
+                              width: null,
+                              child: TextField(
+                                controller: _remotePort,
+                                keyboardType: TextInputType.number,
+                                decoration: _decoration('端口'),
+                              ),
+                            ),
+                            (
+                              flex: 2,
+                              width: null,
+                              child: TextField(
+                                controller: _remoteServerName,
+                                decoration: _decoration('TLS Server Name'),
+                              ),
+                            ),
+                            (
+                              flex: 2,
+                              width: null,
+                              child: TextField(
+                                controller: _remotePath,
+                                decoration: _decoration('DoH 路径'),
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 12),
+                          _responsiveFields(compact, [
+                            (
+                              flex: 3,
+                              width: null,
+                              child: TextField(
+                                controller: _directServer,
+                                decoration: _decoration('直连 DNS 服务器'),
+                              ),
+                            ),
+                            (
+                              flex: 1,
+                              width: null,
+                              child: TextField(
+                                controller: _directPort,
+                                keyboardType: TextInputType.number,
+                                decoration: _decoration('端口'),
+                              ),
+                            ),
+                            (
+                              flex: 1,
+                              width: 200,
+                              child: DropdownButtonFormField<String>(
+                                initialValue: _dnsStrategy,
+                                decoration: _decoration('地址策略'),
+                                dropdownColor: MyNetColors.panelElevated,
+                                items: const [
+                                  DropdownMenuItem(
+                                    value: 'ipv4_only',
+                                    child: Text('仅 IPv4'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'prefer_ipv4',
+                                    child: Text('IPv4 优先'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'prefer_ipv6',
+                                    child: Text('IPv6 优先'),
+                                  ),
+                                  DropdownMenuItem(
+                                    value: 'ipv6_only',
+                                    child: Text('仅 IPv6'),
+                                  ),
+                                ],
+                                onChanged: (value) {
+                                  if (value != null) {
+                                    setState(() => _dnsStrategy = value);
+                                  }
+                                },
+                              ),
+                            ),
+                          ]),
+                          const SizedBox(height: 12),
+                          _toggleRow(
+                            title: 'TUN 模式启用 fake-ip',
+                            subtitle:
+                                '返回 198.18.0.0/15 等虚拟地址，仅由 sing-box 解析；'
+                                'AAAA/HTTPS/SVCB 查询会被拒绝以避免 IPv6 泄漏。',
+                            value: _fakeIpEnabled,
+                            onChanged: (value) =>
+                                setState(() => _fakeIpEnabled = value),
+                          ),
                           const SizedBox(height: 10),
-                      ],
-                      const SizedBox(height: 14),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: _resetDefaultHotkeys,
-                            icon: const Icon(Icons.restart_alt_rounded, size: 17),
-                            label: const Text('恢复默认'),
-                          ),
-                          FilledButton.icon(
-                            onPressed: _saveHotkeys,
-                            icon: const Icon(Icons.keyboard_rounded, size: 17),
-                            label: const Text('保存快捷键'),
-                          ),
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _section(
-                  title: '本机代理与日志',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _mixedPort,
-                              keyboardType: TextInputType.number,
-                              decoration: _decoration('混合代理端口'),
+                          _responsiveFields(compact, [
+                            (
+                              flex: 1,
+                              width: null,
+                              child: TextField(
+                                controller: _fakeIpV4,
+                                decoration: _decoration('fake-ip IPv4 段'),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: _apiPort,
-                              keyboardType: TextInputType.number,
-                              decoration: _decoration('本地控制 API 端口'),
+                            (
+                              flex: 1,
+                              width: null,
+                              child: TextField(
+                                controller: _fakeIpV6,
+                                decoration: _decoration('fake-ip IPv6 段'),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 12),
-                          SizedBox(
-                            width: 150,
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _logLevel,
-                              decoration: _decoration('日志级别'),
-                              dropdownColor: MyNetColors.panelElevated,
-                              items:
-                                  const [
-                                        'error',
-                                        'warn',
-                                        'info',
-                                        'debug',
-                                        'trace',
-                                      ]
-                                      .map(
-                                        (value) => DropdownMenuItem(
-                                          value: value,
-                                          child: Text(value),
-                                        ),
-                                      )
-                                      .toList(),
-                              onChanged: (value) {
-                                if (value != null) {
-                                  setState(() => _logLevel = value);
-                                }
-                              },
+                          ]),
+                          const SizedBox(height: 12),
+                          Align(
+                            alignment: Alignment.centerRight,
+                            child: FilledButton(
+                              onPressed: controller.busy ? null : _saveDns,
+                              child: const Text('保存 DNS 设置'),
                             ),
                           ),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _bypass,
-                        decoration: _decoration(
-                          '系统代理绕过列表（ProxyOverride）',
-                          hint: '<local>;localhost;127.0.0.1;10.*;192.168.*',
-                        ),
-                      ),
-                      const SizedBox(height: 12),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: FilledButton(
-                          onPressed: controller.busy ? null : _saveNetwork,
-                          child: const Text('保存网络设置'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _section(
-                  title: 'TUN',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const InfoBanner(
-                        icon: Icons.admin_panel_settings_outlined,
-                        message:
-                            'TUN 需要管理员权限：首次启用时弹出 UAC，退出后不安装常驻服务。'
-                            'TUN 与系统代理模式互斥，切换模式会自动重新连接。',
-                        color: MyNetColors.cyan,
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
+                    ),
+                    const SizedBox(height: 14),
+                    _section(
+                      title: AppPlatform.isAndroid ? '核心' : '核心与助手',
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _tunInterface,
-                              decoration: _decoration('虚拟网卡名称'),
-                            ),
+                          _infoRow(
+                            'sing-box',
+                            controller.coreVersion ??
+                                (AppPlatform.isAndroid
+                                    ? 'libbox (内置)'
+                                    : '读取中…'),
                           ),
-                          const SizedBox(width: 12),
-                          SizedBox(
-                            width: 140,
-                            child: TextField(
-                              controller: _tunMtu,
-                              keyboardType: TextInputType.number,
-                              decoration: _decoration('MTU'),
-                            ),
+                          const SizedBox(height: 8),
+                          _infoRow(
+                            AppPlatform.isAndroid ? '核心数据目录' : '核心路径',
+                            controller.corePath,
                           ),
-                          const SizedBox(width: 12),
-                          SizedBox(
-                            width: 190,
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _tunStack,
-                              decoration: _decoration('协议栈'),
-                              dropdownColor: MyNetColors.panelElevated,
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'system',
-                                  child: Text('system'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'gvisor',
-                                  child: Text('gvisor'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'mixed',
-                                  child: Text('mixed'),
-                                ),
-                              ],
-                              onChanged: (value) {
-                                if (value != null) {
-                                  setState(() => _tunStack = value);
-                                }
-                              },
+                          if (!AppPlatform.isAndroid) ...[
+                            const SizedBox(height: 8),
+                            _infoRow(
+                              'mihomo 辅助核心',
+                              controller.mihomoExists
+                                  ? controller.mihomoPath
+                                  : '未找到（SSR / Hysteria v1 不可用）',
                             ),
+                            const SizedBox(height: 8),
+                            _infoRow(
+                              'TUN 助手',
+                              controller.helperExists
+                                  ? controller.helperPath
+                                  : '未找到（TUN 模式不可用）',
+                            ),
+                          ],
+                          const SizedBox(height: 8),
+                          _infoRow(
+                            AppPlatform.isAndroid ? 'VPN 状态' : '核心状态',
+                            AppPlatform.isAndroid
+                                ? (controller.connected ? '运行中' : '已停止')
+                                : switch (controller.core.state) {
+                                    CoreRuntimeState.running => '运行中',
+                                    CoreRuntimeState.starting => '启动中',
+                                    CoreRuntimeState.stopping => '停止中',
+                                    CoreRuntimeState.failed => '失败',
+                                    CoreRuntimeState.stopped => '已停止',
+                                  },
                           ),
+                          if (!AppPlatform.isAndroid &&
+                              controller.helperStatus != null) ...[
+                            const SizedBox(height: 8),
+                            _infoRow(
+                              '助手状态',
+                              '${controller.helperStatus!.state}'
+                                  '${controller.helperStatus!.running ? ' · 核心运行中' : ''}',
+                            ),
+                          ],
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      _toggleRow(
-                        title: '自动路由',
-                        subtitle: '由 sing-box 接管系统路由表。',
-                        value: _tunAutoRoute,
-                        onChanged: (value) {
-                          setState(() {
-                            _tunAutoRoute = value;
-                            if (!value) _tunStrictRoute = false;
-                          });
-                        },
-                      ),
-                      _toggleRow(
-                        title: '严格路由',
-                        subtitle: '增强防泄漏，可能影响局域网发现类应用。',
-                        value: _tunStrictRoute,
-                        onChanged: _tunAutoRoute
-                            ? (value) => setState(() => _tunStrictRoute = value)
-                            : null,
-                      ),
-                      _toggleRow(
-                        title: 'Kill Switch（仅 TUN 模式生效）',
-                        subtitle:
-                            'TUN 核心异常退出或 UI 失联时，由提权助手添加 Windows 防火墙出站阻断规则，'
-                            '防止流量绕过代理直连；正常断开、退出或重新连接时自动清除。',
-                        value: controller.settings.killSwitch,
-                        onChanged: (value) async {
-                          await controller.updateBaseSettings(
-                            killSwitch: value,
-                          );
-                          if (mounted) setState(() {});
-                        },
-                      ),
-                      const SizedBox(height: 4),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: FilledButton(
-                          onPressed: controller.busy ? null : _saveTun,
-                          child: const Text('保存 TUN 设置'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _section(
-                  title: 'DNS',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      const Text(
-                        '远程 DNS 通过当前代理访问，避免 TUN 模式下 DNS 泄漏；'
-                        '直连 DNS 用于解析代理服务器地址及直连模式。'
-                        'TUN 模式可启用 fake-ip，由核心分配虚拟地址并按域名分流。',
-                        style: TextStyle(
-                          fontSize: 12,
-                          color: MyNetColors.textMuted,
-                          height: 1.4,
-                        ),
-                      ),
-                      const SizedBox(height: 14),
-                      Row(
-                        children: [
-                          Expanded(
-                            flex: 3,
-                            child: TextField(
-                              controller: _remoteServer,
-                              decoration: _decoration('远程 DoH 服务器 IP/域名'),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: _remotePort,
-                              keyboardType: TextInputType.number,
-                              decoration: _decoration('端口'),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            flex: 2,
-                            child: TextField(
-                              controller: _remoteServerName,
-                              decoration: _decoration('TLS Server Name'),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            flex: 2,
-                            child: TextField(
-                              controller: _remotePath,
-                              decoration: _decoration('DoH 路径'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Row(
-                        children: [
-                          Expanded(
-                            flex: 3,
-                            child: TextField(
-                              controller: _directServer,
-                              decoration: _decoration('直连 DNS 服务器'),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: _directPort,
-                              keyboardType: TextInputType.number,
-                              decoration: _decoration('端口'),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          SizedBox(
-                            width: 200,
-                            child: DropdownButtonFormField<String>(
-                              initialValue: _dnsStrategy,
-                              decoration: _decoration('地址策略'),
-                              dropdownColor: MyNetColors.panelElevated,
-                              items: const [
-                                DropdownMenuItem(
-                                  value: 'ipv4_only',
-                                  child: Text('仅 IPv4'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'prefer_ipv4',
-                                  child: Text('IPv4 优先'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'prefer_ipv6',
-                                  child: Text('IPv6 优先'),
-                                ),
-                                DropdownMenuItem(
-                                  value: 'ipv6_only',
-                                  child: Text('仅 IPv6'),
-                                ),
-                              ],
-                              onChanged: (value) {
-                                if (value != null) {
-                                  setState(() => _dnsStrategy = value);
-                                }
-                              },
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      _toggleRow(
-                        title: 'TUN 模式启用 fake-ip',
-                        subtitle:
-                            '返回 198.18.0.0/15 等虚拟地址，仅由 sing-box 解析；'
-                            'AAAA/HTTPS/SVCB 查询会被拒绝以避免 IPv6 泄漏。',
-                        value: _fakeIpEnabled,
-                        onChanged: (value) =>
-                            setState(() => _fakeIpEnabled = value),
-                      ),
-                      const SizedBox(height: 10),
-                      Row(
-                        children: [
-                          Expanded(
-                            child: TextField(
-                              controller: _fakeIpV4,
-                              decoration: _decoration('fake-ip IPv4 段'),
-                            ),
-                          ),
-                          const SizedBox(width: 12),
-                          Expanded(
-                            child: TextField(
-                              controller: _fakeIpV6,
-                              decoration: _decoration('fake-ip IPv6 段'),
-                            ),
-                          ),
-                        ],
-                      ),
-                      const SizedBox(height: 12),
-                      Align(
-                        alignment: Alignment.centerRight,
-                        child: FilledButton(
-                          onPressed: controller.busy ? null : _saveDns,
-                          child: const Text('保存 DNS 设置'),
-                        ),
-                      ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 14),
-                _section(
-                  title: '核心与助手',
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      _infoRow('sing-box', controller.coreVersion ?? '读取中…'),
-                      const SizedBox(height: 8),
-                      _infoRow('核心路径', controller.corePath),
-                      const SizedBox(height: 8),
-                      _infoRow(
-                        'mihomo 辅助核心',
-                        controller.mihomoExists
-                            ? controller.mihomoPath
-                            : '未找到（SSR / Hysteria v1 不可用）',
-                      ),
-                      const SizedBox(height: 8),
-                      _infoRow(
-                        'TUN 助手',
-                        controller.helperExists
-                            ? controller.helperPath
-                            : '未找到（TUN 模式不可用）',
-                      ),
-                      const SizedBox(height: 8),
-                      _infoRow('核心状态', switch (controller.core.state) {
-                        CoreRuntimeState.running => '运行中',
-                        CoreRuntimeState.starting => '启动中',
-                        CoreRuntimeState.stopping => '停止中',
-                        CoreRuntimeState.failed => '失败',
-                        CoreRuntimeState.stopped => '已停止',
-                      }),
-                      if (controller.helperStatus != null) ...[
-                        const SizedBox(height: 8),
-                        _infoRow(
-                          '助手状态',
-                          '${controller.helperStatus!.state}'
-                              '${controller.helperStatus!.running ? ' · 核心运行中' : ''}',
-                        ),
-                      ],
-                    ],
-                  ),
-                ),
+                    ),
                 const SizedBox(height: 14),
                 _section(
                   title: '软件更新',
@@ -919,7 +1191,9 @@ class _SettingsPageState extends State<SettingsPage> {
                               ),
                             ),
                           ),
-                          CopyableText('v$appVersion (build $appBuild)'),
+                          Expanded(
+                            child: CopyableText('v$appVersion (build $appBuild)'),
+                          ),
                         ],
                       ),
                       const SizedBox(height: 8),
@@ -1191,29 +1465,61 @@ class _SettingsPageState extends State<SettingsPage> {
                           ),
                   ),
                 ),
-                const SizedBox(height: 20),
-                Align(
-                  alignment: Alignment.centerLeft,
-                  child: OutlinedButton.icon(
-                    onPressed: () => widget.onExit(),
-                    style: OutlinedButton.styleFrom(
-                      foregroundColor: MyNetColors.red,
-                      side: BorderSide(
-                        color: MyNetColors.red.withValues(alpha: 0.5),
+                if (!AppPlatform.isAndroid) ...[
+                  const SizedBox(height: 20),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: OutlinedButton.icon(
+                      onPressed: () => widget.onExit(),
+                      style: OutlinedButton.styleFrom(
+                        foregroundColor: MyNetColors.red,
+                        side: BorderSide(
+                          color: MyNetColors.red.withValues(alpha: 0.5),
+                        ),
                       ),
+                      icon: const Icon(
+                        Icons.power_settings_new_rounded,
+                        size: 17,
+                      ),
+                      label: const Text('退出 云梭'),
                     ),
-                    icon: const Icon(
-                      Icons.power_settings_new_rounded,
-                      size: 17,
-                    ),
-                    label: const Text('退出 云梭'),
                   ),
-                ),
+                ],
               ],
             ),
           ),
         ],
       ),
+        );
+      },
+    );
+  }
+
+  Widget _responsiveFields(
+    bool compact,
+    List<({Widget child, int flex, double? width})> items,
+  ) {
+    if (compact) {
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (var i = 0; i < items.length; i++) ...[
+            items[i].child,
+            if (i + 1 < items.length) const SizedBox(height: 10),
+          ],
+        ],
+      );
+    }
+    return Row(
+      children: [
+        for (var i = 0; i < items.length; i++) ...[
+          if (items[i].width != null)
+            SizedBox(width: items[i].width, child: items[i].child)
+          else
+            Expanded(flex: items[i].flex, child: items[i].child),
+          if (i + 1 < items.length) const SizedBox(width: 12),
+        ],
+      ],
     );
   }
 
@@ -1324,18 +1630,25 @@ class _SettingsPageState extends State<SettingsPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            children: [
-              Text(
-                title,
-                style: const TextStyle(
-                  fontSize: 15,
-                  fontWeight: FontWeight.w700,
-                  color: MyNetColors.text,
+          SizedBox(
+            width: double.infinity,
+            child: Wrap(
+              alignment: WrapAlignment.spaceBetween,
+              spacing: 12,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                Text(
+                  title,
+                  style: const TextStyle(
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    color: MyNetColors.text,
+                  ),
                 ),
-              ),
-              if (trailing != null) ...[const Spacer(), trailing],
-            ],
+                ?trailing,
+              ],
+            ),
           ),
           const SizedBox(height: 14),
           child,

@@ -279,4 +279,63 @@ void main() {
     expect(resolvedJson.notes, 'Manifest notes');
     service.close();
   });
+
+  test('selects arm64 APK and sidecar sha256 for Android platform', () async {
+    final apkHash = 'c' * 64;
+    final service = UpdateService(
+      client: MockClient((request) async {
+        final url = request.url.toString();
+        if (url == UpdateService.githubReleasesApiUrl) {
+          return http.Response(
+            jsonEncode([
+              {
+                'tag_name': 'v0.3.0',
+                'draft': false,
+                'prerelease': false,
+                'assets': [
+                  {
+                    'name': 'YunSuoSetup-0.3.0-windows-x64.exe',
+                    'browser_download_url':
+                        'https://github.com/gamefab-cn/MyNet/releases/download/v0.3.0/YunSuoSetup-0.3.0-windows-x64.exe',
+                  },
+                  {
+                    'name': 'YunSuo-0.3.0-android-armeabi-v7a.apk',
+                    'browser_download_url':
+                        'https://github.com/gamefab-cn/MyNet/releases/download/v0.3.0/YunSuo-0.3.0-android-armeabi-v7a.apk',
+                  },
+                  {
+                    'name': 'YunSuo-0.3.0-android-arm64-v8a.apk',
+                    'browser_download_url':
+                        'https://github.com/gamefab-cn/MyNet/releases/download/v0.3.0/YunSuo-0.3.0-android-arm64-v8a.apk',
+                  },
+                  {
+                    'name': 'YunSuo-0.3.0-android-arm64-v8a.apk.sha256',
+                    'browser_download_url':
+                        'https://github.com/gamefab-cn/MyNet/releases/download/v0.3.0/YunSuo-0.3.0-android-arm64-v8a.apk.sha256',
+                  },
+                ],
+              },
+            ]),
+            200,
+          );
+        }
+        if (url.endsWith('.apk.sha256')) {
+          return http.Response(
+            '$apkHash  YunSuo-0.3.0-android-arm64-v8a.apk\n',
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      }),
+    );
+
+    final releases = await service.fetchGitHubReleases(
+      platform: UpdatePlatform.android,
+    );
+    expect(releases, hasLength(1));
+    expect(releases.single.url, endsWith('arm64-v8a.apk'));
+    final resolved = await service.resolveChecksum(releases.single);
+    expect(resolved.sha256, apkHash);
+    service.close();
+  });
 }

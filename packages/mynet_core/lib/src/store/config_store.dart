@@ -227,15 +227,17 @@ class ConfigStore {
       final source = file(name);
       if (source.existsSync()) source.copySync(p.join(dir.path, name));
     }
-    final zip = File('${dir.path}.zip');
-    Process.runSync('powershell', [
-      '-NoProfile',
-      '-Command',
-      "Compress-Archive -Path '${dir.path}\\*' -DestinationPath '${zip.path}' -Force",
-    ]);
-    if (zip.existsSync()) {
-      dir.deleteSync(recursive: true);
-      return zip;
+    if (Platform.isWindows) {
+      final zip = File('${dir.path}.zip');
+      Process.runSync('powershell', [
+        '-NoProfile',
+        '-Command',
+        "Compress-Archive -Path '${dir.path}\\*' -DestinationPath '${zip.path}' -Force",
+      ]);
+      if (zip.existsSync()) {
+        dir.deleteSync(recursive: true);
+        return zip;
+      }
     }
     return dir;
   }

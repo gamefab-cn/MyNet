@@ -52,48 +52,74 @@ class _MyNetShellState extends State<MyNetShell> {
           RoutingPage(controller: controller),
           SettingsPage(controller: controller, onExit: widget.onExit),
         ];
-        return Scaffold(
-          body: Row(
-            children: [
-              _Sidebar(
-                index: _index,
-                items: _items,
-                controller: controller,
-                onSelect: _select,
-              ),
-              Expanded(
-                child: DecoratedBox(
-                  decoration: const BoxDecoration(
-                    gradient: LinearGradient(
-                      colors: [Color(0xFF0B111A), MyNetColors.background],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
+        final content = DecoratedBox(
+          decoration: const BoxDecoration(
+            gradient: LinearGradient(
+              colors: [Color(0xFF0B111A), MyNetColors.background],
+              begin: Alignment.topLeft,
+              end: Alignment.bottomRight,
+            ),
+          ),
+          child: SafeArea(
+            bottom: false,
+            child: Column(
+              children: [
+                if (controller.error != null && _index != 0)
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 12, 16, 0),
+                    child: InfoBanner(
+                      color: MyNetColors.red,
+                      icon: Icons.warning_amber_rounded,
+                      message: controller.error!,
                     ),
                   ),
-                  child: Column(
-                    children: [
-                      if (controller.error != null && _index != 0)
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(28, 16, 28, 0),
-                          child: InfoBanner(
-                            color: MyNetColors.red,
-                            icon: Icons.warning_amber_rounded,
-                            message: controller.error!,
-                          ),
-                        ),
-                      Expanded(
-                        child: IndexedStack(
-                          index: _index,
-                          sizing: StackFit.expand,
-                          children: pages,
-                        ),
-                      ),
-                    ],
+                Expanded(
+                  child: IndexedStack(
+                    index: _index,
+                    sizing: StackFit.expand,
+                    children: pages,
                   ),
                 ),
-              ),
-            ],
+              ],
+            ),
           ),
+        );
+
+        return LayoutBuilder(
+          builder: (context, constraints) {
+            final isNarrow = constraints.maxWidth < 760;
+            if (isNarrow) {
+              return Scaffold(
+                body: content,
+                bottomNavigationBar: NavigationBar(
+                  backgroundColor: MyNetColors.sidebar,
+                  indicatorColor: MyNetColors.accent.withValues(alpha: 0.2),
+                  selectedIndex: _index,
+                  onDestinationSelected: _select,
+                  destinations: [
+                    for (final item in _items)
+                      NavigationDestination(
+                        icon: Icon(item.$1),
+                        label: item.$2,
+                      ),
+                  ],
+                ),
+              );
+            }
+            return Scaffold(
+              body: Row(
+                children: [
+                  _Sidebar(
+                    index: _index,
+                    items: _items,
+                    controller: controller,
+                    onSelect: _select,
+                  ),
+                  Expanded(child: content),
+                ],
+              ),
+            );
+          },
         );
       },
     );

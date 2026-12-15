@@ -87,6 +87,7 @@ class AppSettings {
   String systemProxyBypass;
   TunSettings tun;
   RoutingHotkeys routingHotkeys;
+  List<String> androidExcludePackages;
 
   AppSettings({
     this.schemaVersion = currentSchemaVersion,
@@ -105,8 +106,12 @@ class AppSettings {
         '<local>;localhost;127.0.0.1;10.*;172.16.*;192.168.*',
     TunSettings? tun,
     RoutingHotkeys? routingHotkeys,
+    List<String>? androidExcludePackages,
   }) : tun = tun ?? TunSettings(),
-       routingHotkeys = routingHotkeys ?? RoutingHotkeys();
+       routingHotkeys = routingHotkeys ?? RoutingHotkeys(),
+       androidExcludePackages = List<String>.from(
+         androidExcludePackages ?? const [],
+       );
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     return AppSettings(
@@ -134,6 +139,11 @@ class AppSettings {
               json['routingHotkeys'] as Map<String, dynamic>,
             )
           : RoutingHotkeys(),
+      androidExcludePackages:
+          (json['androidExcludePackages'] as List?)
+              ?.whereType<String>()
+              .toList() ??
+          const [],
     );
   }
 
@@ -153,5 +163,6 @@ class AppSettings {
     'systemProxyBypass': systemProxyBypass,
     'tun': tun.toJson(),
     'routingHotkeys': routingHotkeys.toJson(),
+    'androidExcludePackages': androidExcludePackages,
   };
 }

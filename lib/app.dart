@@ -13,13 +13,13 @@ import 'ui/theme.dart';
 
 class MyNetApp extends StatefulWidget {
   final AppController controller;
-  final WindowsSingleInstance singleInstance;
+  final WindowsSingleInstance? singleInstance;
   final bool startMinimized;
 
   const MyNetApp({
     super.key,
     required this.controller,
-    required this.singleInstance,
+    this.singleInstance,
     this.startMinimized = false,
   });
 
@@ -41,7 +41,9 @@ class _MyNetAppState extends State<MyNetApp> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onControllerChanged);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _setupDesktop());
+    if (Platform.isWindows) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _setupDesktop());
+    }
   }
 
   @override
@@ -186,6 +188,7 @@ class _MyNetAppState extends State<MyNetApp> {
   }
 
   void _onControllerChanged() {
+    if (!Platform.isWindows) return;
     _refreshDesktopLabels();
   }
 
@@ -215,11 +218,12 @@ class _MyNetAppState extends State<MyNetApp> {
     } catch (_) {
       // Exit should still proceed.
     }
+    if (!Platform.isWindows) return;
     try {
       _tray?.dispose();
     } catch (_) {}
     _tray = null;
-    widget.singleInstance.release();
+    widget.singleInstance?.release();
     final window = _window;
     if (window != null) {
       window.close();

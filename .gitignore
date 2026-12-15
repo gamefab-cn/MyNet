@@ -59,3 +59,4 @@ app.*.map.json
 /tooling/*.zip
 /tooling/*.exe
 **/userdata/
+/android/app/libs/*.aar

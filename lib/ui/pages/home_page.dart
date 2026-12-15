@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:mynet_core/mynet_core.dart';
 
 import '../../app_controller.dart';
+import '../../platform/app_platform.dart';
 import '../theme.dart';
 import '../widgets.dart';
 
@@ -20,182 +21,237 @@ class HomePage extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final active = controller.activeProfile;
+    final isAndroid = AppPlatform.isAndroid;
     final modeLabel = controller.connected
-        ? (controller.connectedMode == ProxyMode.tun ? 'TUN' : '系统代理')
+        ? (isAndroid
+              ? 'Android VPN'
+              : (controller.connectedMode == ProxyMode.tun ? 'TUN' : '系统代理'))
         : '未连接';
-    return ListView(
-      padding: const EdgeInsets.fromLTRB(28, 24, 28, 30),
-      children: [
-        PageHeader(
-          title: '主页',
-          subtitle: 'Windows 桌面代理客户端 · sing-box 核心',
-          trailing: Pill(
-            label: modeLabel,
-            color: controller.connected
-                ? MyNetColors.green
-                : MyNetColors.textMuted,
-            icon: controller.connected
-                ? Icons.shield_rounded
-                : Icons.shield_outlined,
-          ),
-        ),
-        const SizedBox(height: 18),
-        if (!controller.coreExists)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: InfoBanner(
-              color: MyNetColors.red,
-              icon: Icons.error_outline,
-              message:
-                  '找不到 sing-box 核心：${controller.corePath}\n'
-                  '请将 core\\sing-box.exe、libcronet.dll、wintun.dll 放到程序目录的 core 文件夹。',
-            ),
-          ),
-        if (controller.error != null)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: InfoBanner(
-              color: MyNetColors.red,
-              icon: Icons.warning_amber_rounded,
-              message: controller.error!,
-            ),
-          ),
-        if (controller.configDirty)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: InfoBanner(
-              message: '节点、路由或网络设置已修改，重新连接后生效。',
-              action: TextButton(
-                onPressed: controller.busy ? null : controller.reconnect,
-                child: const Text('重新连接'),
-              ),
-            ),
-          ),
-        if (controller.killSwitchTripped)
-          Padding(
-            padding: const EdgeInsets.only(bottom: 12),
-            child: InfoBanner(
-              color: MyNetColors.red,
-              icon: Icons.gpp_maybe_outlined,
-              message:
-                  controller.error ?? 'Kill Switch 已阻断外网。重新连接或解除阻断后网络才会恢复。',
-              action: TextButton(
-                onPressed: controller.busy
-                    ? null
-                    : controller.releaseKillSwitchBlock,
-                child: const Text('解除阻断'),
-              ),
-            ),
-          ),
-        if (controller.settings.proxyMode == ProxyMode.tun &&
-            !controller.helperExists)
-          const Padding(
-            padding: EdgeInsets.only(bottom: 12),
-            child: InfoBanner(
-              color: MyNetColors.red,
-              message: '选择 TUN 模式需要程序目录中存在 云梭助手.exe。',
-            ),
-          ),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 760;
+        final hPad = compact ? 16.0 : 28.0;
+        return ListView(
+          padding: EdgeInsets.fromLTRB(hPad, compact ? 16 : 24, hPad, 30),
           children: [
-            Expanded(flex: 5, child: _ConnectionPanel(controller: controller)),
-            const SizedBox(width: 16),
-            Expanded(
-              flex: 4,
-              child: _CurrentNodePanel(
+            PageHeader(
+              title: '主页',
+              subtitle: isAndroid
+                  ? 'Android VPN 客户端 · sing-box 核心'
+                  : 'Windows 桌面代理客户端 · sing-box 核心',
+              trailing: Pill(
+                label: modeLabel,
+                color: controller.connected
+                    ? MyNetColors.green
+                    : MyNetColors.textMuted,
+                icon: controller.connected
+                    ? Icons.shield_rounded
+                    : Icons.shield_outlined,
+              ),
+            ),
+            const SizedBox(height: 18),
+            if (!isAndroid && !controller.coreExists)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InfoBanner(
+                  color: MyNetColors.red,
+                  icon: Icons.error_outline,
+                  message:
+                      '找不到 sing-box 核心：${controller.corePath}\n'
+                      '请将 core\\sing-box.exe、libcronet.dll、wintun.dll 放到程序目录的 core 文件夹。',
+                ),
+              ),
+            if (controller.error != null)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InfoBanner(
+                  color: MyNetColors.red,
+                  icon: Icons.warning_amber_rounded,
+                  message: controller.error!,
+                ),
+              ),
+            if (controller.configDirty)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InfoBanner(
+                  message: '节点、路由或网络设置已修改，重新连接后生效。',
+                  action: TextButton(
+                    onPressed: controller.busy ? null : controller.reconnect,
+                    child: const Text('重新连接'),
+                  ),
+                ),
+              ),
+            if (!isAndroid && controller.killSwitchTripped)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: InfoBanner(
+                  color: MyNetColors.red,
+                  icon: Icons.gpp_maybe_outlined,
+                  message:
+                      controller.error ??
+                      'Kill Switch 已阻断外网。重新连接或解除阻断后网络才会恢复。',
+                  action: TextButton(
+                    onPressed: controller.busy
+                        ? null
+                        : controller.releaseKillSwitchBlock,
+                    child: const Text('解除阻断'),
+                  ),
+                ),
+              ),
+            if (!isAndroid &&
+                controller.settings.proxyMode == ProxyMode.tun &&
+                !controller.helperExists)
+              const Padding(
+                padding: EdgeInsets.only(bottom: 12),
+                child: InfoBanner(
+                  color: MyNetColors.red,
+                  message: '选择 TUN 模式需要程序目录中存在 云梭助手.exe。',
+                ),
+              ),
+            if (compact) ...[
+              _ConnectionPanel(controller: controller),
+              const SizedBox(height: 14),
+              _CurrentNodePanel(
                 controller: controller,
                 active: active,
                 onOpenNodes: onOpenNodes,
               ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: _MetricPanel(
-                icon: Icons.lan_outlined,
-                label: '本地混合代理',
-                value: '127.0.0.1:${controller.settings.mixedPort}',
-                hint: 'HTTP / SOCKS5',
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: _MetricPanel(
-                icon: Icons.alt_route_rounded,
-                label: '当前路由',
-                value: routingLabel(controller.settings.routingMode),
-                hint: switch (controller.settings.routingMode) {
-                  RoutingMode.rule => '按规则分流，未匹配走代理',
-                  RoutingMode.global => '全部流量走代理',
-                  RoutingMode.direct => '全部直连，核心仅作本机代理',
-                },
-              ),
-            ),
-            const SizedBox(width: 16),
-            Expanded(
-              child: _MetricPanel(
-                icon: Icons.cloud_download_outlined,
-                label: '订阅',
-                value: '${controller.subscriptions.length} 个',
-                hint: '${controller.activeNodeCount} 个可用节点',
-              ),
-            ),
-          ],
-        ),
-        const SizedBox(height: 16),
-        Panel(
-          padding: const EdgeInsets.all(16),
-          child: Row(
-            children: [
-              const Icon(
-                Icons.lock_open_rounded,
-                size: 18,
-                color: MyNetColors.orange,
-              ),
-              const SizedBox(width: 10),
-              const Expanded(
-                child: Text(
-                  '配置文件完全明文保存在 userdata 目录，其中包含节点密码、UUID 与订阅地址。'
-                  '请勿将数据目录或备份文件分享给他人。',
-                  style: TextStyle(
-                    fontSize: 12.5,
-                    color: MyNetColors.textMuted,
-                    height: 1.45,
+            ] else
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    flex: 5,
+                    child: _ConnectionPanel(controller: controller),
                   ),
-                ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    flex: 4,
+                    child: _CurrentNodePanel(
+                      controller: controller,
+                      active: active,
+                      onOpenNodes: onOpenNodes,
+                    ),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 16),
+            if (compact)
+              Column(
+                children: [
+                  _MetricPanel(
+                    icon: Icons.lan_outlined,
+                    label: '本地混合代理',
+                    value: '127.0.0.1:${controller.settings.mixedPort}',
+                    hint: 'HTTP / SOCKS5',
+                  ),
+                  const SizedBox(height: 12),
+                  _MetricPanel(
+                    icon: Icons.alt_route_rounded,
+                    label: '当前路由',
+                    value: routingLabel(controller.settings.routingMode),
+                    hint: switch (controller.settings.routingMode) {
+                      RoutingMode.rule => '按规则分流，未匹配走代理',
+                      RoutingMode.global => '全部流量走代理',
+                      RoutingMode.direct => '全部直连，核心仅作本机代理',
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  _MetricPanel(
+                    icon: Icons.cloud_download_outlined,
+                    label: '订阅',
+                    value: '${controller.subscriptions.length} 个',
+                    hint: '${controller.activeNodeCount} 个可用节点',
+                  ),
+                ],
+              )
+            else
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: _MetricPanel(
+                      icon: Icons.lan_outlined,
+                      label: '本地混合代理',
+                      value: '127.0.0.1:${controller.settings.mixedPort}',
+                      hint: 'HTTP / SOCKS5',
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _MetricPanel(
+                      icon: Icons.alt_route_rounded,
+                      label: '当前路由',
+                      value: routingLabel(controller.settings.routingMode),
+                      hint: switch (controller.settings.routingMode) {
+                        RoutingMode.rule => '按规则分流，未匹配走代理',
+                        RoutingMode.global => '全部流量走代理',
+                        RoutingMode.direct => '全部直连，核心仅作本机代理',
+                      },
+                    ),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: _MetricPanel(
+                      icon: Icons.cloud_download_outlined,
+                      label: '订阅',
+                      value: '${controller.subscriptions.length} 个',
+                      hint: '${controller.activeNodeCount} 个可用节点',
+                    ),
+                  ),
+                ],
+              ),
+            const SizedBox(height: 16),
+            Panel(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  const Icon(
+                    Icons.lock_open_rounded,
+                    size: 18,
+                    color: MyNetColors.orange,
+                  ),
+                  const SizedBox(width: 10),
+                  const Expanded(
+                    child: Text(
+                      '配置文件完全明文保存在 userdata 目录，其中包含节点密码、UUID 与订阅地址。'
+                      '请勿将数据目录或备份文件分享给他人。',
+                      style: TextStyle(
+                        fontSize: 12.5,
+                        color: MyNetColors.textMuted,
+                        height: 1.45,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            if (controller.warnings.isNotEmpty) ...[
+              const SizedBox(height: 12),
+              InfoBanner(
+                message: controller.warnings.join('\n'),
+                icon: Icons.build_circle_outlined,
               ),
             ],
-          ),
-        ),
-        if (controller.warnings.isNotEmpty) ...[
-          const SizedBox(height: 12),
-          InfoBanner(
-            message: controller.warnings.join('\n'),
-            icon: Icons.build_circle_outlined,
-          ),
-        ],
-        const SizedBox(height: 16),
-        Row(
-          children: [
-            TextButton.icon(
-              onPressed: onOpenNodes,
-              icon: const Icon(Icons.dns_outlined, size: 18),
-              label: const Text('管理节点'),
-            ),
-            const SizedBox(width: 8),
-            TextButton.icon(
-              onPressed: onOpenSubscriptions,
-              icon: const Icon(Icons.cloud_outlined, size: 18),
-              label: const Text('管理订阅'),
+            const SizedBox(height: 16),
+            Row(
+              children: [
+                TextButton.icon(
+                  onPressed: onOpenNodes,
+                  icon: const Icon(Icons.dns_outlined, size: 18),
+                  label: const Text('管理节点'),
+                ),
+                const SizedBox(width: 8),
+                TextButton.icon(
+                  onPressed: onOpenSubscriptions,
+                  icon: const Icon(Icons.cloud_outlined, size: 18),
+                  label: const Text('管理订阅'),
+                ),
+              ],
             ),
           ],
-        ),
-      ],
+        );
+      },
     );
   }
 }
@@ -338,39 +394,41 @@ class _ConnectionPanel extends StatelessWidget {
               ],
             ],
           ),
-          const SizedBox(height: 22),
-          const Text(
-            '代理模式',
-            style: TextStyle(
-              fontSize: 12,
-              fontWeight: FontWeight.w600,
-              color: MyNetColors.textMuted,
+          if (!AppPlatform.isAndroid) ...[
+            const SizedBox(height: 22),
+            const Text(
+              '代理模式',
+              style: TextStyle(
+                fontSize: 12,
+                fontWeight: FontWeight.w600,
+                color: MyNetColors.textMuted,
+              ),
             ),
-          ),
-          const SizedBox(height: 8),
-          SegmentedButton<ProxyMode>(
-            showSelectedIcon: false,
-            segments: const [
-              ButtonSegment(
-                value: ProxyMode.systemProxy,
-                icon: Icon(Icons.language_rounded, size: 17),
-                label: Text('系统代理'),
-              ),
-              ButtonSegment(
-                value: ProxyMode.tun,
-                icon: Icon(Icons.shield_outlined, size: 17),
-                label: Text('TUN'),
-              ),
-            ],
-            selected: {controller.settings.proxyMode},
-            onSelectionChanged: (selection) {
-              if (controller.busy) return;
-              final mode = selection.first;
-              if (mode != controller.settings.proxyMode) {
-                controller.setProxyMode(mode);
-              }
-            },
-          ),
+            const SizedBox(height: 8),
+            SegmentedButton<ProxyMode>(
+              showSelectedIcon: false,
+              segments: const [
+                ButtonSegment(
+                  value: ProxyMode.systemProxy,
+                  icon: Icon(Icons.language_rounded, size: 17),
+                  label: Text('系统代理'),
+                ),
+                ButtonSegment(
+                  value: ProxyMode.tun,
+                  icon: Icon(Icons.shield_outlined, size: 17),
+                  label: Text('TUN'),
+                ),
+              ],
+              selected: {controller.settings.proxyMode},
+              onSelectionChanged: (selection) {
+                if (controller.busy) return;
+                final mode = selection.first;
+                if (mode != controller.settings.proxyMode) {
+                  controller.setProxyMode(mode);
+                }
+              },
+            ),
+          ],
           const SizedBox(height: 16),
           const Text(
             '路由模式',

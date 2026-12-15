@@ -54,36 +54,49 @@ class PageHeader extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Row(
-      crossAxisAlignment: CrossAxisAlignment.end,
-      children: [
-        Expanded(
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 560;
+        final titleColumn = Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: compact ? 22 : 26,
+                fontWeight: FontWeight.w700,
+                color: MyNetColors.text,
+              ),
+            ),
+            if (subtitle != null) ...[
+              const SizedBox(height: 6),
               Text(
-                title,
+                subtitle!,
                 style: const TextStyle(
-                  fontSize: 26,
-                  fontWeight: FontWeight.w700,
-                  color: MyNetColors.text,
+                  fontSize: 13,
+                  color: MyNetColors.textMuted,
                 ),
               ),
-              if (subtitle != null) ...[
-                const SizedBox(height: 6),
-                Text(
-                  subtitle!,
-                  style: const TextStyle(
-                    fontSize: 13,
-                    color: MyNetColors.textMuted,
-                  ),
-                ),
-              ],
             ],
-          ),
-        ),
-        ?trailing,
-      ],
+          ],
+        );
+        if (compact) {
+          return Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              titleColumn,
+              if (trailing != null) ...[const SizedBox(height: 12), trailing!],
+            ],
+          );
+        }
+        return Row(
+          crossAxisAlignment: CrossAxisAlignment.end,
+          children: [
+            Expanded(child: titleColumn),
+            ?trailing,
+          ],
+        );
+      },
     );
   }
 }
@@ -187,8 +200,8 @@ class EmptyState extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Center(
-      child: Padding(
-        padding: const EdgeInsets.symmetric(vertical: 40),
+      child: SingleChildScrollView(
+        padding: const EdgeInsets.symmetric(vertical: 20, horizontal: 16),
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [

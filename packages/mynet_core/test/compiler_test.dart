@@ -182,4 +182,50 @@ void main() {
     );
     expect((outbound['transport'] as Map)['type'], 'ws');
   });
+
+  test('androidVpn omits interface_name, adds exclude_package and rejects SSR', () {
+    final profile = testVless();
+    final settings = AppSettings(
+      activeProfileId: profile.id,
+      routingMode: RoutingMode.rule,
+      proxyMode: ProxyMode.systemProxy,
+      androidExcludePackages: ['com.example.bank', 'com.android.vending'],
+    );
+    final compiled = compiler.compile(
+      settings: settings,
+      profiles: [profile],
+      routing: RoutingConfig(),
+      dns: DnsConfig(),
+      apiSecret: 'android-secret',
+      androidVpn: true,
+    );
+    final inbounds = compiled.config['inbounds'] as List;
+    final tun = inbounds.firstWhere((e) => e['type'] == 'tun') as Map;
+    expect(tun.containsKey('interface_name'), isFalse);
+    expect(tun['exclude_package'], ['com.example.bank', 'com.android.vending']);
+
+    final ssr = ProxyProfile(
+      id: 'ssr-1',
+      name: 'SSR',
+      protocol: ProxyProtocol.ssr,
+      server: '1.2.3.4',
+      port: 8388,
+      method: 'aes-256-cfb',
+      password: 'pw',
+    );
+    expect(
+      () => compiler.compile(
+        settings: AppSettings(
+          activeProfileId: ssr.id,
+          routingMode: RoutingMode.global,
+        ),
+        profiles: [ssr],
+        routing: RoutingConfig(),
+        dns: DnsConfig(),
+        apiSecret: 'android-secret',
+        androidVpn: true,
+      ),
+      throwsA(isA<ConfigCompileException>()),
+    );
+  });
 }
