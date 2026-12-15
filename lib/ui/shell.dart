@@ -158,7 +158,7 @@ class _Sidebar extends StatelessWidget {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       Text(
-                        'MyNet',
+                        '云梭',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(
@@ -169,7 +169,7 @@ class _Sidebar extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        'sing-box · 个人代理',
+                        'MyNet · sing-box 核心',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

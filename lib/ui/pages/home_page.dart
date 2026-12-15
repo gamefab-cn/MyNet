@@ -28,7 +28,7 @@ class HomePage extends StatelessWidget {
       children: [
         PageHeader(
           title: '主页',
-          subtitle: '个人专用 Windows 代理客户端 · sing-box 核心',
+          subtitle: 'Windows 桌面代理客户端 · sing-box 核心',
           trailing: Pill(
             label: modeLabel,
             color: controller.connected

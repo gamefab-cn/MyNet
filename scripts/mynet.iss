@@ -1,4 +1,4 @@
-#ifndef AppVersion
+﻿#ifndef AppVersion
   #define AppVersion "0.2.0"
 #endif
 
@@ -12,11 +12,11 @@
 
 [Setup]
 AppId={{8E9B2D3E-4C1A-4D7A-9E6F-3A5B8C1D2E4F}
-AppName=MyNet
+AppName=云梭
 AppVersion={#AppVersion}
 AppPublisher=MyNet
 DefaultDirName={localappdata}\Programs\MyNet
-DefaultGroupName=MyNet
+DefaultGroupName=云梭
 DisableProgramGroupPage=yes
 PrivilegesRequired=lowest
 PrivilegesRequiredOverridesAllowed=dialog
@@ -41,8 +41,8 @@ Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{
 Source: "{#SourceDir}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs; Excludes: "userdata\*"
 
 [Icons]
-Name: "{autoprograms}\MyNet"; Filename: "{app}\mynet.exe"
-Name: "{autodesktop}\MyNet"; Filename: "{app}\mynet.exe"; Tasks: desktopicon
+Name: "{autoprograms}\云梭"; Filename: "{app}\mynet.exe"
+Name: "{autodesktop}\云梭"; Filename: "{app}\mynet.exe"; Tasks: desktopicon
 
 [Run]
-Filename: "{app}\mynet.exe"; Description: "{cm:LaunchProgram,MyNet}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\mynet.exe"; Description: "{cm:LaunchProgram,云梭}"; Flags: nowait postinstall skipifsilent

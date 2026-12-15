@@ -55,7 +55,7 @@ class _MyNetAppState extends State<MyNetApp> {
     _window = WindowManager.instance.getCurrent();
     final window = _window;
     if (window != null) {
-      window.title = 'MyNet';
+      window.title = '云梭';
       window.minimumSize = const Size(1040, 680).toNative();
       window.setSize(const Size(1200, 780).toNative(), false);
       window.center();
@@ -89,7 +89,7 @@ class _MyNetAppState extends State<MyNetApp> {
     _tray = tray;
     final icon = ImageAsset.fromAsset('assets/tray_icon.ico');
     if (icon != null) tray.icon = icon;
-    tray.setTooltip('MyNet');
+    tray.setTooltip('云梭');
     final menu = Menu.create();
     if (menu == null) return;
     final showItem = MenuItem.createWithLabelAndType(
@@ -135,7 +135,7 @@ class _MyNetAppState extends State<MyNetApp> {
     }
     menu.addSeparator();
     final exitItem = MenuItem.createWithLabelAndType(
-      '退出 MyNet',
+      '退出 云梭',
       MenuItemType.normal,
     );
     exitItem?.addListener((event) {
@@ -176,8 +176,8 @@ class _MyNetAppState extends State<MyNetApp> {
             ? MenuItemState.checked
             : MenuItemState.unchecked;
     }
-    _tray?.setTooltip(controller.connected ? 'MyNet · 已连接' : 'MyNet · 未连接');
-    _window?.title = controller.connected ? 'MyNet · 已连接' : 'MyNet';
+    _tray?.setTooltip(controller.connected ? '云梭 · 已连接' : '云梭 · 未连接');
+    _window?.title = controller.connected ? '云梭 · 已连接' : '云梭';
   }
 
   Future<void> _exitApp() async {
@@ -206,7 +206,7 @@ class _MyNetAppState extends State<MyNetApp> {
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
-      title: 'MyNet',
+      title: '云梭',
       debugShowCheckedModeBanner: false,
       theme: buildMyNetTheme(),
       home: MyNetShell(controller: widget.controller, onExit: _exitApp),
