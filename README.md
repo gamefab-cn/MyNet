@@ -1,6 +1,6 @@
 # 云梭 (MyNet)
 
-轻量级 Windows 桌面代理客户端（当前版本 `v0.2.0`），参考 v2rayN 的核心使用体验，界面使用 Flutter Desktop，主代理核心为 `sing-box`，配置全部以明文 JSON 便携保存。
+轻量级 Windows 桌面代理客户端（当前版本 `v0.2.0`），界面使用 Flutter Desktop，主代理核心为 `sing-box`，配置全部以明文 JSON 便携保存。
 
 ## 范围与技术栈
 
