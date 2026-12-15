@@ -1,0 +1,28 @@
+library;
+
+export 'src/compiler/config_compiler.dart';
+export 'src/compiler/mihomo_config_compiler.dart';
+export 'src/helper/helper_contract.dart';
+export 'src/helper/config_guard.dart';
+export 'src/models/app_settings.dart';
+export 'src/models/dns_config.dart';
+export 'src/models/import_result.dart';
+export 'src/models/proxy_profile.dart';
+export 'src/models/routing.dart';
+export 'src/models/rule_set.dart';
+export 'src/models/subscription.dart';
+export 'src/parser/share_link_parser.dart';
+export 'src/parser/base64_support.dart';
+export 'src/parser/clash_yaml_parser.dart';
+export 'src/runtime/clash_api.dart';
+export 'src/runtime/core_manager.dart';
+export 'src/runtime/helper_client.dart';
+export 'src/runtime/system_proxy.dart';
+export 'src/runtime/windows/uac_launcher.dart';
+export 'src/runtime/windows/system_proxy_registry.dart';
+export 'src/service/subscription_service.dart';
+export 'src/service/rule_set_service.dart';
+export 'src/service/update_service.dart';
+export 'src/store/config_store.dart';
+export 'src/util/ids.dart';
+export 'src/util/log_redactor.dart';

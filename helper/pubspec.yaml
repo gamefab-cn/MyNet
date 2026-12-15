@@ -1,0 +1,16 @@
+name: mynet_helper
+description: Elevated TUN helper for MyNet.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ^3.14.0
+
+dependencies:
+  mynet_core:
+    path: ../packages/mynet_core
+  crypto: ^3.0.8
+  path: ^1.9.1
+
+dev_dependencies:
+  lints: ^6.0.0

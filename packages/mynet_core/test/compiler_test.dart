@@ -1,0 +1,185 @@
+import 'package:mynet_core/mynet_core.dart';
+import 'package:test/test.dart';
+
+import 'test_fixtures.dart';
+
+void main() {
+  const compiler = ConfigCompiler();
+
+  CompiledConfig compile({
+    required AppSettings settings,
+    List<ProxyProfile>? profiles,
+    RoutingConfig? routing,
+    DnsConfig? dns,
+  }) {
+    return compiler.compile(
+      settings: settings,
+      profiles: profiles ?? [testVless()],
+      routing: routing ?? RoutingConfig(),
+      dns: dns ?? DnsConfig(),
+      apiSecret: 'test-secret',
+    );
+  }
+
+  test('direct mode works without an active profile', () {
+    final settings = AppSettings(routingMode: RoutingMode.direct);
+    final compiled = compile(settings: settings, profiles: []);
+    final config = compiled.config;
+    expect(config['outbounds'], [
+      {'type': 'direct', 'tag': 'direct'},
+    ]);
+    expect((config['route'] as Map)['final'], 'direct');
+    expect((config['dns'] as Map)['final'], 'dns-direct');
+  });
+
+  test('requires an active enabled profile for proxy modes', () {
+    expect(
+      () => compiler.compile(
+        settings: AppSettings(routingMode: RoutingMode.global),
+        profiles: [testVless()],
+        routing: RoutingConfig(),
+        dns: DnsConfig(),
+        apiSecret: 'secret',
+      ),
+      throwsA(isA<ConfigCompileException>()),
+    );
+  });
+
+  test(
+    'system proxy rule mode includes DNS, sniff-free route and user rules',
+    () {
+      final profile = testVless();
+      final settings = AppSettings(
+        activeProfileId: profile.id,
+        routingMode: RoutingMode.rule,
+      );
+      final routing = RoutingConfig(
+        rules: [
+          RoutingRule(
+            kind: RuleKind.domainSuffix,
+            value: 'example.org,example.net',
+            action: RouteAction.direct,
+          ),
+          RoutingRule(
+            kind: RuleKind.port,
+            value: '443',
+            action: RouteAction.block,
+          ),
+          RoutingRule(
+            kind: RuleKind.processName,
+            value: 'curl.exe',
+            action: RouteAction.proxy,
+          ),
+        ],
+      );
+      final compiled = compile(
+        settings: settings,
+        profiles: [profile],
+        routing: routing,
+      );
+      final config = compiled.config;
+      final route = config['route'] as Map;
+      final rules = route['rules'] as List;
+      expect(rules.first, {'ip_is_private': true, 'outbound': 'direct'});
+      expect(rules[1], {
+        'domain_suffix': ['example.org', 'example.net'],
+        'outbound': 'direct',
+      });
+      expect(rules[2], {'port': 443, 'outbound': 'block'});
+      expect(rules, hasLength(3)); // process rule ignored in system proxy mode
+      expect(compiled.warnings.join(), contains('无法按进程分流'));
+      expect(
+        (config['outbounds'] as List).any((e) => e['tag'] == 'block'),
+        isTrue,
+      );
+      expect((config['inbounds'] as List).first['type'], 'mixed');
+      expect((config['inbounds'] as List), hasLength(1));
+    },
+  );
+
+  test('TUN mode adds tun inbound and DNS hijack rules first', () {
+    final profile = testVless();
+    final settings = AppSettings(
+      activeProfileId: profile.id,
+      proxyMode: ProxyMode.tun,
+      routingMode: RoutingMode.rule,
+    );
+    final routing = RoutingConfig(
+      rules: [
+        RoutingRule(
+          kind: RuleKind.processName,
+          value: 'chrome.exe',
+          action: RouteAction.proxy,
+        ),
+      ],
+    );
+    final compiled = compile(
+      settings: settings,
+      profiles: [profile],
+      routing: routing,
+    );
+    final config = compiled.config;
+    final inbounds = config['inbounds'] as List;
+    expect(inbounds.map((e) => e['type']), ['mixed', 'tun']);
+    final tun = inbounds[1] as Map;
+    expect(tun['auto_route'], isTrue);
+    expect(tun['strict_route'], isTrue);
+    expect(tun['stack'], 'system');
+    final rules = (config['route'] as Map)['rules'] as List;
+    expect(rules[0], {'action': 'sniff'});
+    expect(rules[1], {'protocol': 'dns', 'action': 'hijack-dns'});
+    expect(rules.last, {'process_name': 'chrome.exe', 'outbound': 'proxy'});
+    expect((config['route'] as Map)['find_process'], isTrue);
+    expect(ConfigGuard.validate(config), isEmpty);
+  });
+
+  test('builds protocol-specific outbound fields', () {
+    final settings = AppSettings(
+      activeProfileId: 'x',
+      routingMode: RoutingMode.global,
+    );
+    final profiles = [
+      testVless(),
+      testVmess(),
+      testShadowsocks(),
+      testTrojan(),
+      testHysteria2(),
+      testTuic(),
+    ];
+    for (final profile in profiles) {
+      final compiled = compile(
+        settings: AppSettings(
+          activeProfileId: profile.id,
+          routingMode: RoutingMode.global,
+        ),
+        profiles: profiles,
+      );
+      final outbound = (compiled.config['outbounds'] as List).first as Map;
+      expect((outbound['type'] as String), profile.protocol.name);
+      expect(outbound['tag'], 'proxy');
+      expect(outbound['server'], profile.server);
+      expect(outbound['server_port'], profile.port);
+    }
+    // The settings variable above is only used to keep the test readable.
+    expect(settings.routingMode, RoutingMode.global);
+  });
+
+  test('render vless reality fields', () {
+    final profile = testVless();
+    final compiled = compile(
+      settings: AppSettings(
+        activeProfileId: profile.id,
+        routingMode: RoutingMode.global,
+      ),
+    );
+    final outbound = (compiled.config['outbounds'] as List).first as Map;
+    final tls = outbound['tls'] as Map;
+    expect(tls['server_name'], 'www.microsoft.com');
+    expect((tls['utls'] as Map)['fingerprint'], 'chrome');
+    expect(
+      (tls['reality'] as Map)['public_key'],
+      'mdDIukyd0dgL0E10jPpJQID4qPzeyqBk5oYEBYCa2yM',
+    );
+    expect((outbound['transport'] as Map)['type'], 'ws');
+  });
+}
