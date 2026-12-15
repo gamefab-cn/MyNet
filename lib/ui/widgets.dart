@@ -1,6 +1,7 @@
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mynet_core/mynet_core.dart';
+import 'package:qr/qr.dart';
 
 import 'theme.dart';
 
@@ -370,4 +371,92 @@ class CopyableText extends StatelessWidget {
       ),
     );
   }
+}
+
+/// Renders a QR code matrix inside a white quiet-zone container.
+class QrCodeView extends StatelessWidget {
+  final String data;
+  final double size;
+
+  const QrCodeView({super.key, required this.data, this.size = 220});
+
+  @override
+  Widget build(BuildContext context) {
+    QrImage? image;
+    String? errorMessage;
+    try {
+      final code = QrCode.fromData(
+        data: data,
+        errorCorrectLevel: QrErrorCorrectLevel.M,
+      );
+      image = QrImage(code);
+    } catch (e) {
+      errorMessage = '内容过长或无法生成二维码：$e';
+    }
+    if (errorMessage != null || image == null) {
+      return Container(
+        width: size,
+        height: size,
+        padding: const EdgeInsets.all(16),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+          color: MyNetColors.background.withValues(alpha: 0.5),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: MyNetColors.border),
+        ),
+        child: Text(
+          errorMessage ?? '无法生成二维码',
+          textAlign: TextAlign.center,
+          style: const TextStyle(fontSize: 12, color: MyNetColors.textMuted),
+        ),
+      );
+    }
+    return Container(
+      width: size,
+      height: size,
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: CustomPaint(
+        painter: _QrCodePainter(image),
+        size: Size.square(size - 28),
+      ),
+    );
+  }
+}
+
+class _QrCodePainter extends CustomPainter {
+  final QrImage qrImage;
+
+  const _QrCodePainter(this.qrImage);
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final count = qrImage.moduleCount;
+    if (count <= 0) return;
+    final moduleSize = size.shortestSide / count;
+    final paint = Paint()
+      ..color = const Color(0xFF0A0E15)
+      ..style = PaintingStyle.fill;
+    for (var row = 0; row < count; row++) {
+      for (var col = 0; col < count; col++) {
+        if (!qrImage.isDark(row, col)) continue;
+        canvas.drawRect(
+          Rect.fromLTWH(
+            col * moduleSize,
+            row * moduleSize,
+            moduleSize + 0.15,
+            moduleSize + 0.15,
+          ),
+          paint,
+        );
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _QrCodePainter oldDelegate) =>
+      oldDelegate.qrImage != qrImage;
 }

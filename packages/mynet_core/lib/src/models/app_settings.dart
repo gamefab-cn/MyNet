@@ -1,3 +1,5 @@
+import 'hotkey_spec.dart';
+
 enum RoutingMode {
   rule,
   global,
@@ -30,7 +32,7 @@ class TunSettings {
   bool strictRoute;
 
   TunSettings({
-    this.interfaceName = 'MyNet',
+    this.interfaceName = 'YunSuo',
     this.mtu = 9000,
     this.stack = 'system',
     this.autoRoute = true,
@@ -40,7 +42,7 @@ class TunSettings {
   factory TunSettings.fromJson(Map<String, dynamic> json) {
     final stack = json['stack'] as String? ?? 'system';
     return TunSettings(
-      interfaceName: json['interfaceName'] as String? ?? 'MyNet',
+      interfaceName: json['interfaceName'] as String? ?? 'YunSuo',
       mtu: (json['mtu'] as num?)?.toInt() ?? 9000,
       stack: const {'system', 'gvisor', 'mixed'}.contains(stack)
           ? stack
@@ -84,6 +86,7 @@ class AppSettings {
   String logLevel;
   String systemProxyBypass;
   TunSettings tun;
+  RoutingHotkeys routingHotkeys;
 
   AppSettings({
     this.schemaVersion = currentSchemaVersion,
@@ -101,7 +104,9 @@ class AppSettings {
     this.systemProxyBypass =
         '<local>;localhost;127.0.0.1;10.*;172.16.*;192.168.*',
     TunSettings? tun,
-  }) : tun = tun ?? TunSettings();
+    RoutingHotkeys? routingHotkeys,
+  }) : tun = tun ?? TunSettings(),
+       routingHotkeys = routingHotkeys ?? RoutingHotkeys();
 
   factory AppSettings.fromJson(Map<String, dynamic> json) {
     return AppSettings(
@@ -124,6 +129,11 @@ class AppSettings {
       tun: json['tun'] is Map<String, dynamic>
           ? TunSettings.fromJson(json['tun'] as Map<String, dynamic>)
           : TunSettings(),
+      routingHotkeys: json['routingHotkeys'] is Map<String, dynamic>
+          ? RoutingHotkeys.fromJson(
+              json['routingHotkeys'] as Map<String, dynamic>,
+            )
+          : RoutingHotkeys(),
     );
   }
 
@@ -142,5 +152,6 @@ class AppSettings {
     'logLevel': logLevel,
     'systemProxyBypass': systemProxyBypass,
     'tun': tun.toJson(),
+    'routingHotkeys': routingHotkeys.toJson(),
   };
 }

@@ -87,21 +87,21 @@ VS_VERSION_INFO VERSIONINFO
 BEGIN
     BLOCK "StringFileInfo"
     BEGIN
-        BLOCK "040904e4"
+        BLOCK "080404b0"
         BEGIN
-            VALUE "CompanyName", "dev.mynet" "\0"
-            VALUE "FileDescription", "mynet" "\0"
+            VALUE "CompanyName", "云梭" "\0"
+            VALUE "FileDescription", "云梭" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
-            VALUE "InternalName", "mynet" "\0"
-            VALUE "LegalCopyright", "Copyright (C) 2026 dev.mynet. All rights reserved." "\0"
-            VALUE "OriginalFilename", "mynet.exe" "\0"
-            VALUE "ProductName", "mynet" "\0"
+            VALUE "InternalName", "云梭" "\0"
+            VALUE "LegalCopyright", "Copyright (C) 2026 云梭. All rights reserved." "\0"
+            VALUE "OriginalFilename", "云梭.exe" "\0"
+            VALUE "ProductName", "云梭" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"
         END
     END
     BLOCK "VarFileInfo"
     BEGIN
-        VALUE "Translation", 0x409, 1252
+        VALUE "Translation", 0x804, 1200
     END
 END
 

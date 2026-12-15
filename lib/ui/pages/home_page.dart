@@ -93,7 +93,7 @@ class HomePage extends StatelessWidget {
             padding: EdgeInsets.only(bottom: 12),
             child: InfoBanner(
               color: MyNetColors.red,
-              message: '选择 TUN 模式需要程序目录中存在 mynet-helper.exe。',
+              message: '选择 TUN 模式需要程序目录中存在 云梭助手.exe。',
             ),
           ),
         Row(

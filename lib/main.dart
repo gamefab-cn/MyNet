@@ -10,7 +10,7 @@ Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   final singleInstance = WindowsSingleInstance();
   if (!singleInstance.acquire()) {
-    stderr.writeln('MyNet 已在运行。');
+    stderr.writeln('云梭 已在运行。');
     exit(0);
   }
   final controller = AppController();

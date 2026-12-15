@@ -18,13 +18,45 @@ class UpdateManifest {
   final String url;
   final String sha256;
   final String notes;
+  final String tagName;
+  final String publishedAt;
+  final bool prerelease;
+  final String sha256AssetUrl;
+  final String manifestAssetUrl;
+  final int? sizeBytes;
 
   const UpdateManifest({
     required this.version,
     required this.url,
     required this.sha256,
     this.notes = '',
+    this.tagName = '',
+    this.publishedAt = '',
+    this.prerelease = false,
+    this.sha256AssetUrl = '',
+    this.manifestAssetUrl = '',
+    this.sizeBytes,
   });
+
+  UpdateManifest copyWith({
+    String? version,
+    String? url,
+    String? sha256,
+    String? notes,
+  }) {
+    return UpdateManifest(
+      version: version ?? this.version,
+      url: url ?? this.url,
+      sha256: sha256 ?? this.sha256,
+      notes: notes ?? this.notes,
+      tagName: tagName,
+      publishedAt: publishedAt,
+      prerelease: prerelease,
+      sha256AssetUrl: sha256AssetUrl,
+      manifestAssetUrl: manifestAssetUrl,
+      sizeBytes: sizeBytes,
+    );
+  }
 
   bool isNewerThan(String currentVersion) {
     return compareVersions(version, currentVersion) > 0;
@@ -52,6 +84,10 @@ class UpdateManifest {
 }
 
 class UpdateService {
+  static const String githubRepo = 'gamefab-cn/MyNet';
+  static const String githubReleasesApiUrl =
+      'https://api.github.com/repos/$githubRepo/releases?per_page=20';
+
   final http.Client _client;
   final bool allowInsecureHttp;
 
@@ -127,6 +163,160 @@ class UpdateService {
     );
   }
 
+  /// Fetches available Windows releases from the hardcoded GitHub repository.
+  Future<List<UpdateManifest>> fetchGitHubReleases({
+    String apiUrl = githubReleasesApiUrl,
+  }) async {
+    final uri = Uri.tryParse(apiUrl.trim());
+    if (!_isAllowedUri(uri)) {
+      throw UpdateException(
+        allowInsecureHttp
+            ? 'GitHub Releases 地址无效'
+            : 'GitHub Releases 地址必须是 https URL',
+      );
+    }
+    final http.Response response;
+    try {
+      response = await _client
+          .get(
+            uri!,
+            headers: const {
+              'Accept': 'application/vnd.github+json',
+              'User-Agent': 'YunSuo-Updater',
+            },
+          )
+          .timeout(const Duration(seconds: 20));
+    } on TimeoutException {
+      throw const UpdateException('获取 GitHub 版本列表超时');
+    } on Exception catch (e) {
+      throw UpdateException('获取 GitHub 版本列表失败：$e');
+    }
+    if (response.statusCode != 200) {
+      throw UpdateException('GitHub Releases 返回 HTTP ${response.statusCode}');
+    }
+    final dynamic decoded;
+    try {
+      decoded = jsonDecode(utf8.decode(response.bodyBytes));
+    } catch (e) {
+      throw UpdateException('GitHub Releases 响应不是有效 JSON：$e');
+    }
+    if (decoded is! List) {
+      throw const UpdateException('GitHub Releases 响应格式无效');
+    }
+
+    final releases = <UpdateManifest>[];
+    for (final raw in decoded) {
+      if (raw is! Map) continue;
+      if (raw['draft'] == true) continue;
+      final tagName = (raw['tag_name']?.toString() ?? '').trim();
+      final version = tagName.replaceFirst(RegExp(r'^[vV]'), '');
+      if (version.isEmpty || !RegExp(r'^\d+(\.\d+){1,3}').hasMatch(version)) {
+        continue;
+      }
+      final assetsRaw = raw['assets'];
+      if (assetsRaw is! List || assetsRaw.isEmpty) continue;
+      final assets = assetsRaw
+          .whereType<Map>()
+          .map((e) => e.cast<String, dynamic>())
+          .toList();
+
+      Map<String, dynamic>? installer;
+      for (final asset in assets) {
+        final name = (asset['name']?.toString() ?? '').toLowerCase();
+        final url = (asset['browser_download_url']?.toString() ?? '').trim();
+        if (!name.endsWith('.exe') || !_isAllowedUri(Uri.tryParse(url))) {
+          continue;
+        }
+        if (name.contains('setup') || name.contains('安装')) {
+          installer = asset;
+          break;
+        }
+        installer ??= asset;
+      }
+      if (installer == null) continue;
+
+      final installerName = (installer['name']?.toString() ?? '').trim();
+      final installerUrl =
+          (installer['browser_download_url']?.toString() ?? '').trim();
+      var sha256Hex = '';
+      final digest = (installer['digest']?.toString() ?? '').trim();
+      if (digest.toLowerCase().startsWith('sha256:')) {
+        final candidate = digest.substring('sha256:'.length).toLowerCase();
+        if (RegExp(r'^[0-9a-f]{64}$').hasMatch(candidate)) {
+          sha256Hex = candidate;
+        }
+      }
+
+      var sha256AssetUrl = '';
+      var manifestAssetUrl = '';
+      for (final asset in assets) {
+        final name = (asset['name']?.toString() ?? '').trim();
+        final url = (asset['browser_download_url']?.toString() ?? '').trim();
+        if (!_isAllowedUri(Uri.tryParse(url))) continue;
+        if (name.toLowerCase() == '${installerName.toLowerCase()}.sha256') {
+          sha256AssetUrl = url;
+        } else if (name.toLowerCase() == 'update.json') {
+          manifestAssetUrl = url;
+        }
+      }
+
+      releases.add(
+        UpdateManifest(
+          version: version,
+          url: installerUrl,
+          sha256: sha256Hex,
+          notes: (raw['body']?.toString() ?? '').trim(),
+          tagName: tagName,
+          publishedAt: (raw['published_at']?.toString() ?? '').trim(),
+          prerelease: raw['prerelease'] == true,
+          sha256AssetUrl: sha256AssetUrl,
+          manifestAssetUrl: manifestAssetUrl,
+          sizeBytes: (installer['size'] as num?)?.toInt(),
+        ),
+      );
+    }
+
+    releases.sort(
+      (a, b) => UpdateManifest.compareVersions(b.version, a.version),
+    );
+    return releases;
+  }
+
+  /// Ensures [manifest] has a valid 64-hex SHA-256 digest by fetching sidecar
+  /// `.sha256` or `update.json` release assets if needed.
+  Future<UpdateManifest> resolveChecksum(UpdateManifest manifest) async {
+    if (RegExp(r'^[0-9a-f]{64}$').hasMatch(manifest.sha256.toLowerCase())) {
+      return manifest.copyWith(sha256: manifest.sha256.toLowerCase());
+    }
+    if (manifest.sha256AssetUrl.isNotEmpty) {
+      final uri = Uri.tryParse(manifest.sha256AssetUrl);
+      if (_isAllowedUri(uri)) {
+        try {
+          final response = await _client
+              .get(uri!, headers: const {'User-Agent': 'YunSuo-Updater'})
+              .timeout(const Duration(seconds: 20));
+          if (response.statusCode == 200) {
+            final text = utf8.decode(response.bodyBytes);
+            final match = RegExp(r'\b([0-9a-fA-F]{64})\b').firstMatch(text);
+            if (match != null) {
+              return manifest.copyWith(sha256: match.group(1)!.toLowerCase());
+            }
+          }
+        } catch (_) {
+          // Fall through to update.json fallback.
+        }
+      }
+    }
+    if (manifest.manifestAssetUrl.isNotEmpty) {
+      final resolved = await fetchManifest(manifest.manifestAssetUrl);
+      return manifest.copyWith(
+        sha256: resolved.sha256,
+        notes: manifest.notes.isEmpty ? resolved.notes : manifest.notes,
+      );
+    }
+    throw const UpdateException('该版本缺少 SHA-256 校验文件，无法安全下载');
+  }
+
   Future<File> downloadInstaller(
     UpdateManifest manifest, {
     required Directory targetDir,
@@ -148,13 +338,13 @@ class UpdateService {
     final safeVersion = manifest.version
         .replaceFirst(RegExp(r'^[vV]'), '')
         .replaceAll(RegExp(r'[^A-Za-z0-9._-]'), '_');
-    final fileName = isSafeExe ? baseName : 'MyNetSetup-$safeVersion.exe';
+    final fileName = isSafeExe ? baseName : 'YunSuoSetup-$safeVersion.exe';
     final partFile = File(p.join(targetDir.path, '$fileName.part'));
     final targetFile = File(p.join(targetDir.path, fileName));
     IOSink? sink;
     try {
       final request = http.Request('GET', validUri)
-        ..headers['User-Agent'] = 'MyNet-Updater';
+        ..headers['User-Agent'] = 'YunSuo-Updater';
       final streamed = await _client
           .send(request)
           .timeout(const Duration(seconds: 30));

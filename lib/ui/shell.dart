@@ -169,7 +169,7 @@ class _Sidebar extends StatelessWidget {
                         ),
                       ),
                       Text(
-                        'MyNet · sing-box 核心',
+                        'sing-box 核心',
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(

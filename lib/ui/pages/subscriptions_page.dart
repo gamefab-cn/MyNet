@@ -77,7 +77,7 @@ class SubscriptionsPage extends StatelessWidget {
                     icon: Icons.cloud_download_outlined,
                     title: '还没有订阅',
                     message:
-                        '添加服务商提供的订阅地址，MyNet 会解析 Base64 分享链接或 Clash YAML 中的节点。\n'
+                        '添加服务商提供的订阅地址，云梭会解析 Base64 分享链接或 Clash YAML 中的节点。\n'
                         '订阅地址中包含访问令牌，请只添加信任的来源。',
                     action: FilledButton.icon(
                       onPressed: controller.busy
@@ -364,7 +364,7 @@ class _AddSubscriptionDialogState extends State<_AddSubscriptionDialog> {
             ),
             const SizedBox(height: 12),
             const Text(
-              '会用 MyNet 的 User-Agent 下载内容，自动识别 Base64 分享链接或 Clash YAML。',
+              '会用云梭的 User-Agent 下载内容，自动识别 Base64 分享链接或 Clash YAML。',
               style: TextStyle(fontSize: 12, color: MyNetColors.textMuted),
             ),
             if (_error != null) ...[

@@ -197,4 +197,19 @@ void main() {
       );
     });
   });
+
+  group('defaultRuleSetPresets', () {
+    test('builds valid https .srs URLs for every preset and mirror source', () {
+      expect(defaultRuleSetPresets, isNotEmpty);
+      for (final preset in defaultRuleSetPresets) {
+        for (final source in RuleSetMirrorSource.values) {
+          final url = preset.buildUrl(source);
+          final uri = Uri.tryParse(url);
+          expect(uri, isNotNull, reason: url);
+          expect(uri!.scheme, 'https', reason: url);
+          expect(uri.path, endsWith('.srs'), reason: url);
+        }
+      }
+    });
+  });
 }

@@ -1,5 +1,6 @@
 import 'dart:io';
 
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mynet_core/mynet_core.dart';
 
@@ -42,7 +43,11 @@ class _SettingsPageState extends State<SettingsPage> {
   late bool _fakeIpEnabled;
   late final TextEditingController _fakeIpV4;
   late final TextEditingController _fakeIpV6;
-  late final TextEditingController _updateUrl;
+  late RoutingHotkeys _draftHotkeys;
+  RoutingMode? _recordingMode;
+  final Map<RoutingMode, FocusNode> _hotkeyFocusNodes = {
+    for (final mode in RoutingMode.values) mode: FocusNode(),
+  };
 
   AppController get controller => widget.controller;
 
@@ -70,7 +75,7 @@ class _SettingsPageState extends State<SettingsPage> {
     _fakeIpEnabled = d.fakeIpEnabled;
     _fakeIpV4 = TextEditingController(text: d.fakeIpRangeV4);
     _fakeIpV6 = TextEditingController(text: d.fakeIpRangeV6);
-    _updateUrl = TextEditingController(text: s.updateManifestUrl);
+    _draftHotkeys = s.routingHotkeys.copy();
   }
 
   @override
@@ -88,7 +93,9 @@ class _SettingsPageState extends State<SettingsPage> {
     _directPort.dispose();
     _fakeIpV4.dispose();
     _fakeIpV6.dispose();
-    _updateUrl.dispose();
+    for (final node in _hotkeyFocusNodes.values) {
+      node.dispose();
+    }
     super.dispose();
   }
 
@@ -207,12 +214,171 @@ class _SettingsPageState extends State<SettingsPage> {
     }
   }
 
-  Future<void> _saveUpdateUrl() async {
-    await controller.updateBaseSettings(
-      updateManifestUrl: _updateUrl.text.trim(),
-    );
+  Future<void> _saveHotkeys() async {
+    final normalized = RoutingHotkeys();
+    final seen = <String>{};
+    for (final mode in RoutingMode.values) {
+      final raw = _draftHotkeys.forMode(mode).trim();
+      if (raw.isEmpty) {
+        _setDraftHotkey(mode, '');
+        continue;
+      }
+      final spec = HotkeySpec.tryParse(raw);
+      if (spec == null) {
+        showAppSnack(
+          context,
+          '${routingLabel(mode)}模式快捷键无效：$raw',
+          error: true,
+        );
+        return;
+      }
+      if (!seen.add(spec.displayLabel)) {
+        showAppSnack(
+          context,
+          '快捷键 ${spec.displayLabel} 重复，请为不同路由模式设置不同的组合键',
+          error: true,
+        );
+        return;
+      }
+      switch (mode) {
+        case RoutingMode.rule:
+          normalized.rule = spec.displayLabel;
+        case RoutingMode.global:
+          normalized.global = spec.displayLabel;
+        case RoutingMode.direct:
+          normalized.direct = spec.displayLabel;
+      }
+    }
+    _draftHotkeys = normalized.copy();
+    final failed = await controller.updateRoutingHotkeys(normalized);
     if (!mounted) return;
-    showAppSnack(context, '更新清单地址已保存');
+    if (failed.isNotEmpty) {
+      final names = failed.map(routingLabel).join('、');
+      showAppSnack(
+        context,
+        '已保存，但 $names 快捷键注册失败（可能被其他程序占用）',
+        error: true,
+      );
+    } else {
+      showAppSnack(context, '路由模式快捷键已保存并生效');
+    }
+    setState(() {});
+  }
+
+  void _setDraftHotkey(RoutingMode mode, String value) {
+    switch (mode) {
+      case RoutingMode.rule:
+        _draftHotkeys.rule = value;
+      case RoutingMode.global:
+        _draftHotkeys.global = value;
+      case RoutingMode.direct:
+        _draftHotkeys.direct = value;
+    }
+  }
+
+  void _resetDefaultHotkeys() {
+    setState(() {
+      _recordingMode = null;
+      _draftHotkeys = RoutingHotkeys();
+    });
+  }
+
+  KeyEventResult _handleHotkeyKeyEvent(RoutingMode mode, KeyEvent event) {
+    if (_recordingMode != mode) return KeyEventResult.ignored;
+    if (event is! KeyDownEvent) return KeyEventResult.handled;
+
+    final logical = event.logicalKey;
+    if (logical == LogicalKeyboardKey.escape) {
+      setState(() => _recordingMode = null);
+      return KeyEventResult.handled;
+    }
+
+    if (_isModifierKey(logical)) {
+      return KeyEventResult.handled;
+    }
+
+    final keyName = _logicalKeyName(logical);
+    if (keyName == null) {
+      showAppSnack(context, '不支持该按键，请使用字母、数字、F1–F12 或常用功能键', error: true);
+      return KeyEventResult.handled;
+    }
+
+    final hw = HardwareKeyboard.instance;
+    final formatted = HotkeySpec.format(
+      ctrl: hw.isControlPressed,
+      alt: hw.isAltPressed,
+      shift: hw.isShiftPressed,
+      meta: hw.isMetaPressed,
+      key: keyName,
+    );
+    if (formatted.isEmpty) {
+      showAppSnack(
+        context,
+        '请配合 Ctrl / Alt / Shift / Win 中的至少一个修饰键',
+        error: true,
+      );
+      return KeyEventResult.handled;
+    }
+
+    setState(() {
+      _setDraftHotkey(mode, formatted);
+      _recordingMode = null;
+    });
+    return KeyEventResult.handled;
+  }
+
+  static bool _isModifierKey(LogicalKeyboardKey key) {
+    return key == LogicalKeyboardKey.control ||
+        key == LogicalKeyboardKey.controlLeft ||
+        key == LogicalKeyboardKey.controlRight ||
+        key == LogicalKeyboardKey.alt ||
+        key == LogicalKeyboardKey.altLeft ||
+        key == LogicalKeyboardKey.altRight ||
+        key == LogicalKeyboardKey.shift ||
+        key == LogicalKeyboardKey.shiftLeft ||
+        key == LogicalKeyboardKey.shiftRight ||
+        key == LogicalKeyboardKey.meta ||
+        key == LogicalKeyboardKey.metaLeft ||
+        key == LogicalKeyboardKey.metaRight ||
+        key == LogicalKeyboardKey.capsLock ||
+        key == LogicalKeyboardKey.numLock ||
+        key == LogicalKeyboardKey.scrollLock;
+  }
+
+  static String? _logicalKeyName(LogicalKeyboardKey key) {
+    if (key == LogicalKeyboardKey.space) return 'Space';
+    if (key == LogicalKeyboardKey.tab) return 'Tab';
+    if (key == LogicalKeyboardKey.enter ||
+        key == LogicalKeyboardKey.numpadEnter) {
+      return 'Enter';
+    }
+    if (key == LogicalKeyboardKey.backspace) return 'Backspace';
+    if (key == LogicalKeyboardKey.insert) return 'Insert';
+    if (key == LogicalKeyboardKey.delete) return 'Delete';
+    if (key == LogicalKeyboardKey.home) return 'Home';
+    if (key == LogicalKeyboardKey.end) return 'End';
+    if (key == LogicalKeyboardKey.pageUp) return 'PageUp';
+    if (key == LogicalKeyboardKey.pageDown) return 'PageDown';
+    if (key == LogicalKeyboardKey.arrowUp) return 'Up';
+    if (key == LogicalKeyboardKey.arrowDown) return 'Down';
+    if (key == LogicalKeyboardKey.arrowLeft) return 'Left';
+    if (key == LogicalKeyboardKey.arrowRight) return 'Right';
+    if (key == LogicalKeyboardKey.numpad0) return '0';
+    if (key == LogicalKeyboardKey.numpad1) return '1';
+    if (key == LogicalKeyboardKey.numpad2) return '2';
+    if (key == LogicalKeyboardKey.numpad3) return '3';
+    if (key == LogicalKeyboardKey.numpad4) return '4';
+    if (key == LogicalKeyboardKey.numpad5) return '5';
+    if (key == LogicalKeyboardKey.numpad6) return '6';
+    if (key == LogicalKeyboardKey.numpad7) return '7';
+    if (key == LogicalKeyboardKey.numpad8) return '8';
+    if (key == LogicalKeyboardKey.numpad9) return '9';
+
+    final label = key.keyLabel.trim();
+    if (label.isNotEmpty && HotkeySpec.tryParse('Ctrl+$label') != null) {
+      return label;
+    }
+    return null;
   }
 
   Future<void> _checkUpdates() async {
@@ -225,18 +391,18 @@ class _SettingsPageState extends State<SettingsPage> {
   }
 
   Future<void> _installUpdate() async {
-    final available = controller.availableUpdate;
-    if (available == null || controller.updateBusy) return;
+    final target = controller.selectedRelease ?? controller.availableUpdate;
+    if (target == null || controller.updateBusy) return;
     final confirmed = await showConfirmDialog(
       context,
-      title: '安装更新 v${available.version}',
+      title: '安装版本 v${target.version}',
       message:
-          'MyNet 会断开当前连接并退出，然后启动静默安装程序。'
-          '安装包已通过更新清单中的 SHA-256 校验。是否继续？',
+          '云梭会从 GitHub（${UpdateService.githubRepo}）下载 v${target.version} 安装包并校验 SHA-256，'
+          '随后断开当前连接、退出程序并启动静默安装。是否继续？',
       confirmLabel: '下载并安装',
     );
     if (!confirmed || !mounted) return;
-    final started = await controller.downloadAndInstallUpdate();
+    final started = await controller.downloadAndInstallUpdate(target: target);
     if (!mounted) return;
     if (started) {
       await widget.onExit();
@@ -264,7 +430,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     children: [
                       _toggleRow(
                         title: '关闭窗口时最小化到托盘',
-                        subtitle: '关闭后仍保持连接；请从托盘菜单退出 MyNet 以恢复系统代理。',
+                        subtitle: '关闭后仍保持连接；请从托盘菜单退出云梭以恢复系统代理。',
                         value: controller.settings.closeToTray,
                         onChanged: (value) async {
                           await controller.updateBaseSettings(
@@ -330,6 +496,44 @@ class _SettingsPageState extends State<SettingsPage> {
                             color: MyNetColors.textMuted,
                           ),
                         ),
+                      ),
+                    ],
+                  ),
+                ),
+                const SizedBox(height: 14),
+                _section(
+                  title: '路由模式快捷键',
+                  trailing: const Text(
+                    '全局生效 · 点击输入框后按下组合键设置',
+                    style: TextStyle(
+                      fontSize: 11.5,
+                      color: MyNetColors.textMuted,
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      for (final mode in RoutingMode.values) ...[
+                        _hotkeyRow(mode),
+                        if (mode != RoutingMode.direct)
+                          const SizedBox(height: 10),
+                      ],
+                      const SizedBox(height: 14),
+                      Wrap(
+                        spacing: 10,
+                        runSpacing: 8,
+                        children: [
+                          OutlinedButton.icon(
+                            onPressed: _resetDefaultHotkeys,
+                            icon: const Icon(Icons.restart_alt_rounded, size: 17),
+                            label: const Text('恢复默认'),
+                          ),
+                          FilledButton.icon(
+                            onPressed: _saveHotkeys,
+                            icon: const Icon(Icons.keyboard_rounded, size: 17),
+                            label: const Text('保存快捷键'),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -705,41 +909,43 @@ class _SettingsPageState extends State<SettingsPage> {
                     children: [
                       Row(
                         children: [
-                          const Text(
-                            '当前版本',
-                            style: TextStyle(
-                              fontSize: 12,
-                              color: MyNetColors.textMuted,
+                          const SizedBox(
+                            width: 72,
+                            child: Text(
+                              '当前版本',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: MyNetColors.textMuted,
+                              ),
                             ),
                           ),
-                          const SizedBox(width: 12),
                           CopyableText('v$appVersion (build $appBuild)'),
                         ],
                       ),
-                      const SizedBox(height: 12),
-                      TextField(
-                        controller: _updateUrl,
-                        decoration: _decoration(
-                          '更新清单 URL',
-                          hint: 'https://example.com/mynet/update.json',
-                        ),
-                      ),
-                      const SizedBox(height: 6),
-                      const Text(
-                        '清单 JSON：'
-                        '{"version":"0.2.1","url":"https://.../MyNetSetup-0.2.1.exe",'
-                        '"sha256":"64位十六进制","notes":"更新说明"}',
-                        style: TextStyle(
-                          fontSize: 11,
-                          color: MyNetColors.textMuted,
-                          fontFamily: 'Consolas',
-                          height: 1.35,
-                        ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          const SizedBox(
+                            width: 72,
+                            child: Text(
+                              '更新源',
+                              style: TextStyle(
+                                fontSize: 12,
+                                color: MyNetColors.textMuted,
+                              ),
+                            ),
+                          ),
+                          const Expanded(
+                            child: CopyableText(
+                              'GitHub · https://github.com/${UpdateService.githubRepo}/releases',
+                            ),
+                          ),
+                        ],
                       ),
                       const SizedBox(height: 8),
                       _toggleRow(
                         title: '自动检查更新',
-                        subtitle: '启动后与每 6 小时检查更新清单；不会静默安装，下载与安装由你确认。',
+                        subtitle: '启动后与每 6 小时检查 GitHub 发布版本；不会静默安装，版本选择与安装由你确认。',
                         value: controller.settings.autoCheckUpdates,
                         onChanged: (value) async {
                           await controller.updateBaseSettings(
@@ -748,38 +954,23 @@ class _SettingsPageState extends State<SettingsPage> {
                           if (mounted) setState(() {});
                         },
                       ),
-                      const SizedBox(height: 8),
-                      Wrap(
-                        spacing: 10,
-                        runSpacing: 8,
-                        children: [
-                          OutlinedButton.icon(
-                            onPressed: controller.updateBusy
-                                ? null
-                                : _saveUpdateUrl,
-                            icon: const Icon(Icons.save_outlined, size: 17),
-                            label: const Text('保存更新地址'),
-                          ),
-                          FilledButton.icon(
-                            onPressed: controller.updateBusy
-                                ? null
-                                : _checkUpdates,
-                            icon:
-                                controller.updateBusy &&
-                                    controller.updateProgress == null
-                                ? const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.refresh_rounded, size: 17),
-                            label: Text(
-                              controller.updateBusy ? '处理中…' : '检查更新',
-                            ),
-                          ),
-                        ],
+                      const SizedBox(height: 10),
+                      FilledButton.icon(
+                        onPressed: controller.updateBusy ? null : _checkUpdates,
+                        icon:
+                            controller.updateBusy &&
+                                controller.updateProgress == null
+                            ? const SizedBox(
+                                width: 14,
+                                height: 14,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                ),
+                              )
+                            : const Icon(Icons.refresh_rounded, size: 17),
+                        label: Text(
+                          controller.updateBusy ? '获取中…' : '获取版本列表 / 检查更新',
+                        ),
                       ),
                       if (controller.updateStatus != null) ...[
                         const SizedBox(height: 10),
@@ -808,59 +999,142 @@ class _SettingsPageState extends State<SettingsPage> {
                           value: controller.updateProgress,
                         ),
                       ],
-                      if (controller.availableUpdate != null) ...[
-                        const SizedBox(height: 10),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: MyNetColors.accent.withValues(alpha: 0.08),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: MyNetColors.accent.withValues(alpha: 0.3),
-                            ),
-                          ),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              Text(
-                                '可更新到 v${controller.availableUpdate!.version}',
-                                style: const TextStyle(
-                                  fontSize: 13,
-                                  fontWeight: FontWeight.w600,
-                                  color: MyNetColors.text,
+                      if (controller.availableReleases.isNotEmpty) ...[
+                        const SizedBox(height: 14),
+                        DropdownButtonFormField<String>(
+                          initialValue: controller.selectedRelease?.version,
+                          isExpanded: true,
+                          dropdownColor: MyNetColors.panelElevated,
+                          decoration: _decoration('选择安装版本'),
+                          items: [
+                            for (var i = 0;
+                                i < controller.availableReleases.length;
+                                i++)
+                              () {
+                                final item = controller.availableReleases[i];
+                                final isLatest = i == 0;
+                                final isCurrent =
+                                    UpdateManifest.compareVersions(
+                                      item.version,
+                                      appVersion,
+                                    ) ==
+                                    0;
+                                final tags = <String>[
+                                  if (isLatest) '最新',
+                                  if (isCurrent) '当前版本',
+                                  if (item.prerelease) '预发布',
+                                ];
+                                final suffix =
+                                    tags.isEmpty ? '' : ' · ${tags.join(' / ')}';
+                                return DropdownMenuItem<String>(
+                                  value: item.version,
+                                  child: Text(
+                                    'v${item.version}$suffix',
+                                    overflow: TextOverflow.ellipsis,
+                                  ),
+                                );
+                              }(),
+                          ],
+                          onChanged: controller.updateBusy
+                              ? null
+                              : (version) {
+                                  if (version != null) {
+                                    controller.selectReleaseVersion(version);
+                                  }
+                                },
+                        ),
+                        if (controller.selectedRelease != null) ...[
+                          const SizedBox(height: 10),
+                          () {
+                            final selected = controller.selectedRelease!;
+                            final cmp = UpdateManifest.compareVersions(
+                              selected.version,
+                              appVersion,
+                            );
+                            final actionLabel = cmp > 0
+                                ? '下载并安装 v${selected.version}'
+                                : cmp == 0
+                                ? '重新安装 v${selected.version}'
+                                : '切换到 v${selected.version}';
+                            final sizeMb = selected.sizeBytes != null
+                                ? '${(selected.sizeBytes! / (1024 * 1024)).toStringAsFixed(1)} MB'
+                                : null;
+                            final metaParts = <String>[
+                              if (selected.publishedAt.isNotEmpty)
+                                '发布于 ${formatTimestamp(selected.publishedAt)}',
+                              ?sizeMb,
+                            ];
+                            return Container(
+                              width: double.infinity,
+                              padding: const EdgeInsets.all(12),
+                              decoration: BoxDecoration(
+                                color: MyNetColors.accent.withValues(
+                                  alpha: 0.08,
                                 ),
-                              ),
-                              if (controller
-                                  .availableUpdate!
-                                  .notes
-                                  .isNotEmpty) ...[
-                                const SizedBox(height: 6),
-                                Text(
-                                  controller.availableUpdate!.notes,
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: MyNetColors.textMuted,
-                                    height: 1.4,
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: MyNetColors.accent.withValues(
+                                    alpha: 0.3,
                                   ),
                                 ),
-                              ],
-                              const SizedBox(height: 10),
-                              FilledButton.icon(
-                                onPressed: controller.updateBusy
-                                    ? null
-                                    : _installUpdate,
-                                icon: const Icon(
-                                  Icons.system_update_alt_rounded,
-                                  size: 17,
-                                ),
-                                label: Text(
-                                  '下载并安装 v${controller.availableUpdate!.version}',
-                                ),
                               ),
-                            ],
-                          ),
-                        ),
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Row(
+                                    children: [
+                                      Text(
+                                        '版本 v${selected.version}',
+                                        style: const TextStyle(
+                                          fontSize: 13,
+                                          fontWeight: FontWeight.w600,
+                                          color: MyNetColors.text,
+                                        ),
+                                      ),
+                                      if (metaParts.isNotEmpty) ...[
+                                        const SizedBox(width: 10),
+                                        Expanded(
+                                          child: Text(
+                                            metaParts.join(' · '),
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 11.5,
+                                              color: MyNetColors.textMuted,
+                                            ),
+                                          ),
+                                        ),
+                                      ],
+                                    ],
+                                  ),
+                                  if (selected.notes.isNotEmpty) ...[
+                                    const SizedBox(height: 6),
+                                    Text(
+                                      selected.notes,
+                                      maxLines: 6,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        fontSize: 12,
+                                        color: MyNetColors.textMuted,
+                                        height: 1.4,
+                                      ),
+                                    ),
+                                  ],
+                                  const SizedBox(height: 10),
+                                  FilledButton.icon(
+                                    onPressed: controller.updateBusy
+                                        ? null
+                                        : _installUpdate,
+                                    icon: const Icon(
+                                      Icons.system_update_alt_rounded,
+                                      size: 17,
+                                    ),
+                                    label: Text(actionLabel),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }(),
+                        ],
                       ],
                     ],
                   ),
@@ -932,7 +1206,7 @@ class _SettingsPageState extends State<SettingsPage> {
                       Icons.power_settings_new_rounded,
                       size: 17,
                     ),
-                    label: const Text('退出 MyNet'),
+                    label: const Text('退出 云梭'),
                   ),
                 ),
               ],
@@ -940,6 +1214,103 @@ class _SettingsPageState extends State<SettingsPage> {
           ),
         ],
       ),
+    );
+  }
+
+  Widget _hotkeyRow(RoutingMode mode) {
+    final isRecording = _recordingMode == mode;
+    final value = _draftHotkeys.forMode(mode);
+    final label = '${routingLabel(mode)}模式';
+    return Row(
+      children: [
+        SizedBox(
+          width: 84,
+          child: Text(
+            label,
+            style: const TextStyle(fontSize: 13, color: MyNetColors.text),
+          ),
+        ),
+        Expanded(
+          child: Focus(
+            focusNode: _hotkeyFocusNodes[mode],
+            onFocusChange: (focused) {
+              if (!focused && _recordingMode == mode) {
+                setState(() => _recordingMode = null);
+              }
+            },
+            onKeyEvent: (_, event) => _handleHotkeyKeyEvent(mode, event),
+            child: InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () {
+                setState(() => _recordingMode = mode);
+                _hotkeyFocusNodes[mode]?.requestFocus();
+              },
+              child: Container(
+                height: 40,
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                alignment: Alignment.centerLeft,
+                decoration: BoxDecoration(
+                  color: MyNetColors.background.withValues(alpha: 0.45),
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(
+                    color: isRecording
+                        ? MyNetColors.accent
+                        : MyNetColors.border,
+                    width: isRecording ? 1.5 : 1,
+                  ),
+                ),
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.keyboard_outlined,
+                      size: 16,
+                      color: isRecording
+                          ? MyNetColors.accent
+                          : MyNetColors.textMuted,
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        isRecording
+                            ? '请按下组合键…（Esc 取消）'
+                            : (value.isEmpty ? '未设置（点击录入）' : value),
+                        style: TextStyle(
+                          fontSize: 12.5,
+                          fontFamily: isRecording || value.isEmpty
+                              ? null
+                              : 'Consolas',
+                          color: isRecording
+                              ? MyNetColors.accent
+                              : (value.isEmpty
+                                    ? MyNetColors.textMuted
+                                    : MyNetColors.text),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+        const SizedBox(width: 8),
+        IconButton(
+          tooltip: '清空快捷键',
+          onPressed: value.isEmpty && !isRecording
+              ? null
+              : () {
+                  setState(() {
+                    if (_recordingMode == mode) _recordingMode = null;
+                    _setDraftHotkey(mode, '');
+                  });
+                },
+          icon: const Icon(
+            Icons.close_rounded,
+            size: 18,
+            color: MyNetColors.textMuted,
+          ),
+        ),
+      ],
     );
   }
 

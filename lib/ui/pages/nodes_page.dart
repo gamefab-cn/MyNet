@@ -325,6 +325,20 @@ class _NodeTile extends StatelessWidget {
             const SizedBox(width: 4),
           ],
           IconButton(
+            tooltip: '分享与二维码',
+            onPressed: () {
+              showDialog<void>(
+                context: context,
+                builder: (_) => _ShareNodeDialog(profile: profile),
+              );
+            },
+            icon: const Icon(
+              Icons.qr_code_2_rounded,
+              size: 20,
+              color: MyNetColors.textMuted,
+            ),
+          ),
+          IconButton(
             tooltip: '测试延迟',
             onPressed:
                 controller.busy || controller.latencyBusy || !profile.enabled
@@ -535,5 +549,91 @@ class _ImportDialogState extends State<_ImportDialog> {
     }
     _text.text = text;
     setState(() => _error = null);
+  }
+}
+
+class _ShareNodeDialog extends StatelessWidget {
+  final ProxyProfile profile;
+
+  const _ShareNodeDialog({required this.profile});
+
+  @override
+  Widget build(BuildContext context) {
+    final shareLink = const ShareLinkSerializer().serialize(profile);
+    return AlertDialog(
+      title: Row(
+        children: [
+          Expanded(
+            child: Text(
+              profile.displayName,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+          const SizedBox(width: 8),
+          Pill(
+            label: protocolLabel(profile.protocol),
+            color: protocolColor(profile.protocol),
+          ),
+        ],
+      ),
+      content: SizedBox(
+        width: 480,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.center,
+          children: [
+            Text(
+              '${profile.server}:${profile.port}',
+              style: const TextStyle(
+                fontSize: 12.5,
+                color: MyNetColors.textMuted,
+                fontFamily: 'Consolas',
+              ),
+            ),
+            const SizedBox(height: 16),
+            QrCodeView(data: shareLink, size: 224),
+            const SizedBox(height: 16),
+            Container(
+              width: double.infinity,
+              constraints: const BoxConstraints(maxHeight: 110),
+              padding: const EdgeInsets.all(12),
+              decoration: BoxDecoration(
+                color: MyNetColors.background.withValues(alpha: 0.55),
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: MyNetColors.border),
+              ),
+              child: SingleChildScrollView(
+                child: SelectableText(
+                  shareLink,
+                  style: const TextStyle(
+                    fontSize: 11.5,
+                    color: MyNetColors.textMuted,
+                    fontFamily: 'Consolas',
+                    height: 1.4,
+                  ),
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.of(context).pop(),
+          child: const Text('关闭'),
+        ),
+        FilledButton.icon(
+          onPressed: () async {
+            await Clipboard.setData(ClipboardData(text: shareLink));
+            if (context.mounted) {
+              showAppSnack(context, '分享链接已复制到剪贴板');
+            }
+          },
+          icon: const Icon(Icons.copy_rounded, size: 17),
+          label: const Text('复制分享链接'),
+        ),
+      ],
+    );
   }
 }

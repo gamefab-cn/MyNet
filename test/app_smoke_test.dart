@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:mynet/app_controller.dart';
+import 'package:mynet/ui/pages/settings_page.dart';
 import 'package:mynet/ui/shell.dart';
 import 'package:mynet/ui/theme.dart';
 
@@ -54,8 +55,22 @@ void main() {
     expect(controller.profiles.single.name, 'Test Node');
     expect(find.text('Test Node'), findsWidgets);
 
+    await tester.tap(find.byTooltip('分享与二维码'));
+    await tester.pumpAndSettle();
+    expect(find.text('复制分享链接'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.text('路由'));
     await tester.pumpAndSettle();
+    expect(find.textContaining('全局快捷键：'), findsOneWidget);
+    await tester.tap(find.widgetWithText(OutlinedButton, '规则集'));
+    await tester.pumpAndSettle();
+    expect(find.text('规则集镜像源'), findsOneWidget);
+    expect(find.text('默认规则集列表'), findsOneWidget);
+    await tester.tap(find.text('关闭'));
+    await tester.pumpAndSettle();
+
     await tester.tap(find.widgetWithText(FilledButton, '添加规则'));
     await tester.pumpAndSettle();
     await tester.enterText(find.byType(TextField).last, 'example.org');
@@ -71,7 +86,25 @@ void main() {
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(find.text('关闭窗口时最小化到托盘'), findsOneWidget);
+    expect(find.text('路由模式快捷键'), findsOneWidget);
+    final settingsScrollable = find
+        .descendant(
+          of: find.byType(SettingsPage),
+          matching: find.byType(Scrollable),
+        )
+        .first;
+    await tester.scrollUntilVisible(
+      find.text('TUN'),
+      300,
+      scrollable: settingsScrollable,
+    );
     expect(find.text('TUN'), findsWidgets);
+    await tester.scrollUntilVisible(
+      find.text('获取版本列表 / 检查更新'),
+      300,
+      scrollable: settingsScrollable,
+    );
+    expect(find.text('获取版本列表 / 检查更新'), findsOneWidget);
 
     await tester.runAsync(controller.shutdown);
   });

@@ -1,8 +1,51 @@
 #include "flutter_window.h"
 
+#include <flutter/standard_method_codec.h>
+
 #include <optional>
+#include <string>
 
 #include "flutter/generated_plugin_registrant.h"
+
+namespace {
+
+constexpr int kHotkeyIdRule = 1;
+constexpr int kHotkeyIdGlobal = 2;
+constexpr int kHotkeyIdDirect = 3;
+
+bool TryGetInt(const flutter::EncodableValue& value, int* out) {
+  if (const auto* v32 = std::get_if<int32_t>(&value)) {
+    *out = static_cast<int>(*v32);
+    return true;
+  }
+  if (const auto* v64 = std::get_if<int64_t>(&value)) {
+    *out = static_cast<int>(*v64);
+    return true;
+  }
+  return false;
+}
+
+int ModeToHotkeyId(const std::string& mode) {
+  if (mode == "rule") return kHotkeyIdRule;
+  if (mode == "global") return kHotkeyIdGlobal;
+  if (mode == "direct") return kHotkeyIdDirect;
+  return 0;
+}
+
+const char* HotkeyIdToMode(int id) {
+  switch (id) {
+    case kHotkeyIdRule:
+      return "rule";
+    case kHotkeyIdGlobal:
+      return "global";
+    case kHotkeyIdDirect:
+      return "direct";
+    default:
+      return nullptr;
+  }
+}
+
+}  // namespace
 
 FlutterWindow::FlutterWindow(const flutter::DartProject& project)
     : project_(project) {}
@@ -25,6 +68,7 @@ bool FlutterWindow::OnCreate() {
     return false;
   }
   RegisterPlugins(flutter_controller_->engine());
+  SetupHotkeyChannel();
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
   flutter_controller_->engine()->SetNextFrameCallback([&]() {
@@ -39,7 +83,72 @@ bool FlutterWindow::OnCreate() {
   return true;
 }
 
+void FlutterWindow::SetupHotkeyChannel() {
+  hotkey_channel_ =
+      std::make_unique<flutter::MethodChannel<flutter::EncodableValue>>(
+          flutter_controller_->engine()->messenger(), "yunsuo/hotkeys",
+          &flutter::StandardMethodCodec::GetInstance());
+
+  hotkey_channel_->SetMethodCallHandler(
+      [this](const flutter::MethodCall<flutter::EncodableValue>& call,
+             std::unique_ptr<flutter::MethodResult<flutter::EncodableValue>>
+                 result) {
+        if (call.method_name() != "setHotkeys") {
+          result->NotImplemented();
+          return;
+        }
+        UnregisterAllHotkeys();
+        flutter::EncodableList failed;
+        const HWND hwnd = GetHandle();
+        if (call.arguments() != nullptr) {
+          if (const auto* args =
+                  std::get_if<flutter::EncodableMap>(call.arguments())) {
+            for (const auto& entry : *args) {
+              const auto* mode = std::get_if<std::string>(&entry.first);
+              const auto* spec =
+                  std::get_if<flutter::EncodableMap>(&entry.second);
+              if (mode == nullptr || spec == nullptr) continue;
+              const int id = ModeToHotkeyId(*mode);
+              if (id == 0) continue;
+              auto mod_it =
+                  spec->find(flutter::EncodableValue("modifiers"));
+              auto vk_it = spec->find(flutter::EncodableValue("vk"));
+              if (mod_it == spec->end() || vk_it == spec->end()) continue;
+              int modifiers = 0;
+              int vk = 0;
+              if (!TryGetInt(mod_it->second, &modifiers) ||
+                  !TryGetInt(vk_it->second, &vk) ||
+                  modifiers == 0 || vk <= 0 || hwnd == nullptr) {
+                failed.push_back(flutter::EncodableValue(*mode));
+                continue;
+              }
+              const UINT fs_modifiers =
+                  static_cast<UINT>(modifiers) | MOD_NOREPEAT;
+              if (!::RegisterHotKey(hwnd, id, fs_modifiers,
+                                    static_cast<UINT>(vk))) {
+                failed.push_back(flutter::EncodableValue(*mode));
+              }
+            }
+          }
+        }
+        flutter::EncodableMap response;
+        response[flutter::EncodableValue("failed")] =
+            flutter::EncodableValue(failed);
+        result->Success(flutter::EncodableValue(response));
+      });
+}
+
+void FlutterWindow::UnregisterAllHotkeys() {
+  const HWND hwnd = GetHandle();
+  if (hwnd == nullptr) return;
+  ::UnregisterHotKey(hwnd, kHotkeyIdRule);
+  ::UnregisterHotKey(hwnd, kHotkeyIdGlobal);
+  ::UnregisterHotKey(hwnd, kHotkeyIdDirect);
+}
+
 void FlutterWindow::OnDestroy() {
+  UnregisterAllHotkeys();
+  hotkey_channel_.reset();
   if (flutter_controller_) {
     flutter_controller_ = nullptr;
   }
@@ -65,6 +174,16 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
+    case WM_HOTKEY: {
+      const char* mode = HotkeyIdToMode(static_cast<int>(wparam));
+      if (mode != nullptr && hotkey_channel_) {
+        hotkey_channel_->InvokeMethod(
+            "onHotkey",
+            std::make_unique<flutter::EncodableValue>(std::string(mode)));
+        return 0;
+      }
+      break;
+    }
   }
 
   return Win32Window::MessageHandler(hwnd, message, wparam, lparam);

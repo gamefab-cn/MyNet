@@ -7,6 +7,7 @@ import 'package:tray_manager/tray_manager.dart';
 import 'package:window_manager/window_manager.dart';
 
 import 'app_controller.dart';
+import 'desktop_hotkeys.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
 
@@ -31,6 +32,7 @@ class _MyNetAppState extends State<MyNetApp> {
   TrayIcon? _tray;
   MenuItem? _connectItem;
   final Map<RoutingMode, MenuItem> _modeItems = {};
+  final DesktopHotkeys _hotkeys = DesktopHotkeys();
   bool _allowClose = false;
   bool _exiting = false;
   bool _desktopReady = false;
@@ -44,6 +46,8 @@ class _MyNetAppState extends State<MyNetApp> {
 
   @override
   void dispose() {
+    widget.controller.onSyncHotkeys = null;
+    _hotkeys.detach();
     widget.controller.removeListener(_onControllerChanged);
     _tray?.dispose();
     super.dispose();
@@ -68,7 +72,29 @@ class _MyNetAppState extends State<MyNetApp> {
       }
     }
     _setupTray();
+    _setupHotkeys();
     _refreshDesktopLabels();
+  }
+
+  void _setupHotkeys() {
+    _hotkeys.attach((mode) {
+      if (widget.controller.busy) return;
+      unawaited(widget.controller.setRoutingMode(mode));
+    });
+    widget.controller.onSyncHotkeys = _hotkeys.apply;
+    unawaited(
+      _hotkeys.apply(widget.controller.settings.routingHotkeys).then((failed) {
+        if (failed.isNotEmpty) {
+          final labels = failed
+              .map(
+                (m) =>
+                    '${m.name}(${widget.controller.settings.routingHotkeys.forMode(m)})',
+              )
+              .join('、');
+          debugPrint('部分全局路由快捷键注册失败：$labels');
+        }
+      }),
+    );
   }
 
   void _onWindowEvent(WindowEvent event) {

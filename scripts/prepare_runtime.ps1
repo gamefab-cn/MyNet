@@ -1,4 +1,4 @@
-param(
+﻿param(
     [switch]$SkipHelperBuild
 )
 
@@ -38,8 +38,14 @@ if (Test-Path $mihomoLicense) {
 if (-not $SkipHelperBuild) {
     Push-Location (Join-Path $root 'helper')
     try {
-        dart compile exe bin/main.dart -o (Join-Path $runtime 'mynet-helper.exe') 2>&1 | Select-Object -Last 3
-        if ($LASTEXITCODE -ne 0) { throw 'mynet-helper build failed' }
+        $tmpExe = Join-Path $runtime 'helper-build.tmp.exe'
+        $helperExe = Join-Path $runtime '云梭助手.exe'
+        $legacyHelperExe = Join-Path $runtime 'mynet-helper.exe'
+        if (Test-Path $tmpExe) { Remove-Item $tmpExe -Force }
+        dart compile exe bin/main.dart -o $tmpExe 2>&1 | Select-Object -Last 3
+        if ($LASTEXITCODE -ne 0) { throw '云梭助手.exe 编译失败' }
+        Move-Item $tmpExe $helperExe -Force
+        if (Test-Path $legacyHelperExe) { Remove-Item $legacyHelperExe -Force }
     } finally {
         Pop-Location
     }

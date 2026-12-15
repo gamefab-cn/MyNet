@@ -99,6 +99,31 @@ class RoutingPage extends StatelessWidget {
                     ),
                   ],
                 ),
+                const SizedBox(height: 10),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 6,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  children: [
+                    const Text(
+                      '全局快捷键：',
+                      style: TextStyle(
+                        fontSize: 11.5,
+                        color: MyNetColors.textMuted,
+                      ),
+                    ),
+                    for (final mode in RoutingMode.values)
+                      Pill(
+                        label:
+                            '${routingLabel(mode)} '
+                            '${controller.settings.routingHotkeys.forMode(mode).isEmpty ? '未设置' : controller.settings.routingHotkeys.forMode(mode)}',
+                        color:
+                            controller.settings.routingMode == mode
+                                ? MyNetColors.accent
+                                : MyNetColors.textMuted,
+                      ),
+                  ],
+                ),
               ],
             ),
           ),
@@ -441,6 +466,8 @@ class _RuleSetManagerDialogState extends State<_RuleSetManagerDialog> {
   final TextEditingController _name = TextEditingController();
   final TextEditingController _url = TextEditingController();
   final TextEditingController _sha256 = TextEditingController();
+  RuleSetMirrorSource _mirrorSource = RuleSetMirrorSource.metaCubeXCdn;
+  String? _selectedPresetId;
   bool _working = false;
   String? _error;
 
@@ -452,6 +479,22 @@ class _RuleSetManagerDialogState extends State<_RuleSetManagerDialog> {
     _url.dispose();
     _sha256.dispose();
     super.dispose();
+  }
+
+  RuleSetPreset? _findPreset(String? id) {
+    if (id == null) return null;
+    for (final preset in defaultRuleSetPresets) {
+      if (preset.id == id) return preset;
+    }
+    return null;
+  }
+
+  void _applyPreset(String? presetId, RuleSetMirrorSource source) {
+    final preset = _findPreset(presetId);
+    if (preset == null) return;
+    _name.text = preset.name;
+    _url.text = preset.buildUrl(source);
+    _sha256.clear();
   }
 
   Future<void> _add() async {
@@ -533,7 +576,7 @@ class _RuleSetManagerDialogState extends State<_RuleSetManagerDialog> {
           children: [
             const Text(
               '下载并缓存 sing-box 的 .srs 二进制或 JSON source 规则集。'
-              '安全起见，提权助手只允许加载 MyNet 规则集目录内的本地文件，不允许远程/内联规则集。',
+              '安全起见，提权助手只允许加载云梭规则集目录内的本地文件，不允许远程/内联规则集。',
               style: TextStyle(
                 fontSize: 12,
                 color: MyNetColors.textMuted,
@@ -541,6 +584,86 @@ class _RuleSetManagerDialogState extends State<_RuleSetManagerDialog> {
               ),
             ),
             const SizedBox(height: 14),
+            Row(
+              children: [
+                Expanded(
+                  flex: 2,
+                  child: DropdownButtonFormField<RuleSetMirrorSource>(
+                    initialValue: _mirrorSource,
+                    isExpanded: true,
+                    dropdownColor: MyNetColors.panelElevated,
+                    decoration: const InputDecoration(
+                      labelText: '规则集镜像源',
+                      isDense: true,
+                    ),
+                    items: RuleSetMirrorSource.values
+                        .map(
+                          (source) => DropdownMenuItem(
+                            value: source,
+                            child: Text(
+                              source.label,
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 13),
+                            ),
+                          ),
+                        )
+                        .toList(),
+                    onChanged: _working
+                        ? null
+                        : (source) {
+                            if (source == null) return;
+                            setState(() {
+                              _mirrorSource = source;
+                              _applyPreset(_selectedPresetId, source);
+                            });
+                          },
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  flex: 3,
+                  child: DropdownButtonFormField<String?>(
+                    initialValue: _selectedPresetId,
+                    isExpanded: true,
+                    dropdownColor: MyNetColors.panelElevated,
+                    decoration: const InputDecoration(
+                      labelText: '默认规则集列表',
+                      isDense: true,
+                    ),
+                    items: [
+                      const DropdownMenuItem<String?>(
+                        value: null,
+                        child: Text(
+                          '自定义 URL（手动填写）',
+                          style: TextStyle(fontSize: 13),
+                        ),
+                      ),
+                      for (final preset in defaultRuleSetPresets)
+                        DropdownMenuItem<String?>(
+                          value: preset.id,
+                          child: Text(
+                            '${preset.name} · ${preset.description}',
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 13),
+                          ),
+                        ),
+                    ],
+                    onChanged: _working
+                        ? null
+                        : (presetId) {
+                            setState(() {
+                              _selectedPresetId = presetId;
+                              _error = null;
+                              if (presetId != null) {
+                                _applyPreset(presetId, _mirrorSource);
+                              }
+                            });
+                          },
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 10),
             Row(
               children: [
                 Expanded(

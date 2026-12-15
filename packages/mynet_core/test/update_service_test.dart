@@ -160,4 +160,123 @@ void main() {
     expect(manifest.version, '0.3.0');
     service.close();
   });
+
+  test('fetches and sorts GitHub releases and resolves checksums', () async {
+    final hashOld = '1' * 64;
+    final hashNew = 'a' * 64;
+    final hashJson = 'b' * 64;
+    final service = UpdateService(
+      client: MockClient((request) async {
+        final url = request.url.toString();
+        if (url == UpdateService.githubReleasesApiUrl) {
+          return http.Response(
+            jsonEncode([
+              {
+                'tag_name': 'v0.1.0',
+                'draft': true,
+                'prerelease': false,
+                'assets': [
+                  {
+                    'name': 'YunSuoSetup-0.1.0-windows-x64.exe',
+                    'browser_download_url':
+                        'https://github.com/gamefab-cn/MyNet/releases/download/v0.1.0/YunSuoSetup-0.1.0-windows-x64.exe',
+                  },
+                ],
+              },
+              {
+                'tag_name': 'v0.2.0',
+                'draft': false,
+                'prerelease': false,
+                'published_at': '2026-12-15T08:00:00Z',
+                'body': 'Old release',
+                'assets': [
+                  {
+                    'name': 'YunSuoSetup-0.2.0-windows-x64.exe',
+                    'browser_download_url':
+                        'https://github.com/gamefab-cn/MyNet/releases/download/v0.2.0/YunSuoSetup-0.2.0-windows-x64.exe',
+                  },
+                  {
+                    'name': 'YunSuoSetup-0.2.0-windows-x64.exe.sha256',
+                    'browser_download_url':
+                        'https://github.com/gamefab-cn/MyNet/releases/download/v0.2.0/YunSuoSetup-0.2.0-windows-x64.exe.sha256',
+                  },
+                ],
+              },
+              {
+                'tag_name': 'v0.3.0',
+                'draft': false,
+                'prerelease': false,
+                'published_at': '2026-12-16T08:00:00Z',
+                'body': 'New release',
+                'assets': [
+                  {
+                    'name': 'YunSuoSetup-0.3.0-windows-x64.exe',
+                    'browser_download_url':
+                        'https://github.com/gamefab-cn/MyNet/releases/download/v0.3.0/YunSuoSetup-0.3.0-windows-x64.exe',
+                    'digest': 'sha256:$hashNew',
+                    'size': 50000000,
+                  },
+                ],
+              },
+              {
+                'tag_name': 'v0.2.5-beta.1',
+                'draft': false,
+                'prerelease': true,
+                'published_at': '2026-12-15T12:00:00Z',
+                'assets': [
+                  {
+                    'name': 'YunSuoSetup-0.2.5-windows-x64.exe',
+                    'browser_download_url':
+                        'https://github.com/gamefab-cn/MyNet/releases/download/v0.2.5-beta.1/YunSuoSetup-0.2.5-windows-x64.exe',
+                  },
+                  {
+                    'name': 'update.json',
+                    'browser_download_url':
+                        'https://github.com/gamefab-cn/MyNet/releases/download/v0.2.5-beta.1/update.json',
+                  },
+                ],
+              },
+            ]),
+            200,
+          );
+        }
+        if (url.endsWith('.sha256')) {
+          return http.Response(
+            '$hashOld  YunSuoSetup-0.2.0-windows-x64.exe\n',
+            200,
+          );
+        }
+        if (url.endsWith('update.json')) {
+          return http.Response(
+            jsonEncode({
+              'version': '0.2.5',
+              'url':
+                  'https://github.com/gamefab-cn/MyNet/releases/download/v0.2.5-beta.1/YunSuoSetup-0.2.5-windows-x64.exe',
+              'sha256': hashJson,
+              'notes': 'Manifest notes',
+            }),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      }),
+    );
+
+    final releases = await service.fetchGitHubReleases();
+    expect(releases.map((r) => r.version).toList(), [
+      '0.3.0',
+      '0.2.5-beta.1',
+      '0.2.0',
+    ]);
+    expect(releases[0].sha256, hashNew);
+    expect(releases[1].prerelease, isTrue);
+
+    final resolvedSidecar = await service.resolveChecksum(releases[2]);
+    expect(resolvedSidecar.sha256, hashOld);
+
+    final resolvedJson = await service.resolveChecksum(releases[1]);
+    expect(resolvedJson.sha256, hashJson);
+    expect(resolvedJson.notes, 'Manifest notes');
+    service.close();
+  });
 }

@@ -55,6 +55,8 @@ class AppController extends ChangeNotifier {
   bool _shuttingDown = false;
   Timer? _heartbeatTimer;
   Timer? _autoUpdateTimer;
+  Timer? _initialSubTimer;
+  Timer? _initialUpdateTimer;
   Timer? _logNotifyTimer;
   bool _heartbeatInFlight = false;
   bool _autoUpdating = false;
@@ -67,12 +69,14 @@ class AppController extends ChangeNotifier {
   final Set<String> latencyTesting = {};
   bool _latencyBatchRunning = false;
   bool _killSwitchTripped = false;
-  UpdateManifest? _availableUpdate;
+  final List<UpdateManifest> availableReleases = [];
+  String? selectedReleaseVersion;
   String? updateError;
   String? updateStatus;
   bool _updateBusy = false;
   double? _updateProgress;
   Timer? _updateTimer;
+  Future<List<RoutingMode>> Function(RoutingHotkeys hotkeys)? onSyncHotkeys;
 
   bool get initialized => _initialized;
   bool get busy => _busy;
@@ -87,7 +91,22 @@ class AppController extends ChangeNotifier {
   bool get latencyBatchRunning => _latencyBatchRunning;
   bool get latencyBusy => latencyTesting.isNotEmpty || _latencyBatchRunning;
   bool get killSwitchTripped => _killSwitchTripped;
-  UpdateManifest? get availableUpdate => _availableUpdate;
+  UpdateManifest? get selectedRelease {
+    if (availableReleases.isEmpty) return null;
+    final selected = selectedReleaseVersion;
+    if (selected != null) {
+      for (final item in availableReleases) {
+        if (item.version == selected) return item;
+      }
+    }
+    return availableReleases.first;
+  }
+
+  UpdateManifest? get availableUpdate {
+    if (availableReleases.isEmpty) return null;
+    final latest = availableReleases.first;
+    return latest.isNewerThan(appVersion) ? latest : null;
+  }
   bool get updateBusy => _updateBusy;
   double? get updateProgress => _updateProgress;
 
@@ -135,7 +154,7 @@ class AppController extends ChangeNotifier {
 
     corePath = p.join(exeDirPath, 'core', 'sing-box.exe');
     mihomoPath = p.join(exeDirPath, 'core', 'mihomo.exe');
-    helperPath = p.join(exeDirPath, 'mynet-helper.exe');
+    helperPath = p.join(exeDirPath, '云梭助手.exe');
     core = CoreManager(
       corePath: corePath,
       logPath: p.join(store.logsDir.path, 'core.log'),
@@ -191,7 +210,7 @@ class AppController extends ChangeNotifier {
     _loadLogTail();
     _initialized = true;
     statusMessage = _killSwitchTripped ? 'Kill Switch 已阻断' : '未连接';
-    _addLog('MyNet 已启动，数据目录：${dataDir.path}');
+    _addLog('云梭 已启动，数据目录：${dataDir.path}');
     notifyListeners();
     // Run slow subprocess / IPC probes after the first frame so first-launch
     // antivirus scanning of sing-box.exe never blocks showing the UI.
@@ -201,15 +220,17 @@ class AppController extends ChangeNotifier {
       const Duration(minutes: 15),
       (_) => _autoUpdateDueSubscriptions(),
     );
-    Timer(const Duration(seconds: 5), _autoUpdateDueSubscriptions);
+    _initialSubTimer = Timer(
+      const Duration(seconds: 5),
+      _autoUpdateDueSubscriptions,
+    );
     _updateTimer = Timer.periodic(const Duration(hours: 6), (_) {
       if (settings.autoCheckUpdates) {
         checkForUpdates(silent: true);
       }
     });
-    if (settings.autoCheckUpdates &&
-        settings.updateManifestUrl.trim().isNotEmpty) {
-      Timer(const Duration(seconds: 10), () {
+    if (settings.autoCheckUpdates) {
+      _initialUpdateTimer = Timer(const Duration(seconds: 10), () {
         if (settings.autoCheckUpdates) checkForUpdates(silent: true);
       });
     }
@@ -318,6 +339,8 @@ class AppController extends ChangeNotifier {
     _disposed = true;
     _heartbeatTimer?.cancel();
     _autoUpdateTimer?.cancel();
+    _initialSubTimer?.cancel();
+    _initialUpdateTimer?.cancel();
     _updateTimer?.cancel();
     _logNotifyTimer?.cancel();
     super.dispose();
@@ -408,7 +431,7 @@ class AppController extends ChangeNotifier {
   Future<void> setLaunchAtStartup(bool value) async {
     try {
       final handle = _launchAtLogin ??=
-          LaunchAtLogin.createWithIdAndDisplayName('dev.mynet.app', 'MyNet');
+          LaunchAtLogin.createWithIdAndDisplayName('dev.mynet.app', '云梭');
       if (handle == null) {
         throw StateError('当前环境不支持开机启动设置');
       }
@@ -421,6 +444,24 @@ class AppController extends ChangeNotifier {
     } catch (e) {
       throw StateError('设置开机启动失败：$e');
     }
+  }
+
+  Future<List<RoutingMode>> updateRoutingHotkeys(RoutingHotkeys hotkeys) async {
+    settings.routingHotkeys = hotkeys.copy();
+    store.saveSettings(settings);
+    List<RoutingMode> failed = const [];
+    final sync = onSyncHotkeys;
+    if (sync != null) {
+      failed = await sync(settings.routingHotkeys);
+      if (failed.isNotEmpty) {
+        final names = failed.map((m) => '${m.name}(${hotkeys.forMode(m)})').join('、');
+        _addLog('部分路由快捷键注册失败（可能与其他软件冲突）：$names');
+      } else {
+        _addLog('路由快捷键已更新');
+      }
+    }
+    _safeNotify();
+    return failed;
   }
 
   Future<void> updateDnsConfig(DnsConfig config) async {
@@ -1255,31 +1296,39 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  void selectReleaseVersion(String version) {
+    if (selectedReleaseVersion == version) return;
+    selectedReleaseVersion = version;
+    _safeNotify();
+  }
+
   Future<void> checkForUpdates({bool silent = false}) async {
-    if (_updateBusy) return;
-    final url = settings.updateManifestUrl.trim();
-    if (url.isEmpty) {
-      if (!silent) {
-        updateError = null;
-        updateStatus = '尚未配置更新清单地址';
-        _safeNotify();
-      }
-      return;
-    }
+    if (_updateBusy || _shuttingDown || _disposed) return;
     _updateBusy = true;
     updateError = null;
-    updateStatus = '正在检查更新…';
+    updateStatus = '正在从 GitHub 获取可用版本…';
     _updateProgress = null;
     if (!silent) _safeNotify();
     try {
-      final manifest = await updateService.fetchManifest(url);
-      if (manifest.isNewerThan(appVersion)) {
-        _availableUpdate = manifest;
-        updateStatus = '发现新版本 ${manifest.version}';
-        _addLog('发现新版本 ${manifest.version}');
+      final releases = await updateService.fetchGitHubReleases();
+      availableReleases
+        ..clear()
+        ..addAll(releases);
+      if (releases.isEmpty) {
+        selectedReleaseVersion = null;
+        updateStatus = 'GitHub 仓库暂无可安装的 Windows 发布版本';
       } else {
-        _availableUpdate = null;
-        updateStatus = '已是最新版本 v$appVersion';
+        if (selectedReleaseVersion == null ||
+            !releases.any((r) => r.version == selectedReleaseVersion)) {
+          selectedReleaseVersion = releases.first.version;
+        }
+        final latest = releases.first;
+        if (latest.isNewerThan(appVersion)) {
+          updateStatus = '发现新版本 v${latest.version}（共 ${releases.length} 个可选版本）';
+          _addLog('发现新版本 v${latest.version}');
+        } else {
+          updateStatus = '已是最新版本 v$appVersion（共 ${releases.length} 个可选版本）';
+        }
       }
     } catch (e) {
       final message = e is UpdateException ? e.message : e.toString();
@@ -1294,15 +1343,18 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<bool> downloadAndInstallUpdate() async {
-    final manifest = _availableUpdate;
-    if (_updateBusy || manifest == null) return false;
+  Future<bool> downloadAndInstallUpdate({UpdateManifest? target}) async {
+    final candidate = target ?? selectedRelease ?? availableUpdate;
+    if (_updateBusy || candidate == null) return false;
     _updateBusy = true;
     updateError = null;
     _updateProgress = 0;
-    updateStatus = '正在下载更新…';
+    updateStatus = '正在校验版本信息…';
     _safeNotify();
     try {
+      final manifest = await updateService.resolveChecksum(candidate);
+      updateStatus = '正在从 GitHub 下载 v${manifest.version}…';
+      _safeNotify();
       final targetDir = Directory(p.join(dataDir.path, 'updates'));
       final file = await updateService.downloadInstaller(
         manifest,
@@ -1315,7 +1367,7 @@ class AppController extends ChangeNotifier {
         },
       );
       updateStatus = '下载完成，准备安装…';
-      _addLog('更新安装包已下载并通过 SHA-256 校验');
+      _addLog('更新安装包已下载并通过 SHA-256 校验（v${manifest.version}）');
       _safeNotify();
       await shutdown();
       await Process.start(file.path, [
@@ -1325,7 +1377,7 @@ class AppController extends ChangeNotifier {
         '/CLOSEAPPLICATIONS',
         '/FORCECLOSEAPPLICATIONS',
       ], mode: ProcessStartMode.detached);
-      updateStatus = '安装程序已启动，MyNet 即将退出';
+      updateStatus = '安装程序已启动，云梭即将退出';
       _addLog('更新安装程序已启动');
       _safeNotify();
       return true;
@@ -1722,6 +1774,8 @@ class AppController extends ChangeNotifier {
     _shuttingDown = true;
     _heartbeatTimer?.cancel();
     _autoUpdateTimer?.cancel();
+    _initialSubTimer?.cancel();
+    _initialUpdateTimer?.cancel();
     _updateTimer?.cancel();
     _logNotifyTimer?.cancel();
     try {
