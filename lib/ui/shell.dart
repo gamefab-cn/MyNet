@@ -132,12 +132,7 @@ class _Sidebar extends StatelessWidget {
                   width: 42,
                   height: 42,
                   decoration: BoxDecoration(
-                    borderRadius: BorderRadius.circular(13),
-                    gradient: const LinearGradient(
-                      colors: [MyNetColors.accent, Color(0xFF4CC9F0)],
-                      begin: Alignment.topLeft,
-                      end: Alignment.bottomRight,
-                    ),
+                    borderRadius: BorderRadius.circular(11),
                     boxShadow: [
                       BoxShadow(
                         color: MyNetColors.accent.withValues(alpha: 0.35),
@@ -146,10 +141,15 @@ class _Sidebar extends StatelessWidget {
                       ),
                     ],
                   ),
-                  child: const Icon(
-                    Icons.hub_rounded,
-                    color: Colors.white,
-                    size: 22,
+                  child: ClipRRect(
+                    borderRadius: BorderRadius.circular(11),
+                    child: Image.asset(
+                      'assets/app_icon.png',
+                      width: 42,
+                      height: 42,
+                      fit: BoxFit.cover,
+                      filterQuality: FilterQuality.medium,
+                    ),
                   ),
                 ),
                 const SizedBox(width: 12),
