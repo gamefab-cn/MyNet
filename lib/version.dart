@@ -1,2 +1,2 @@
-const String appVersion = '0.3.0';
-const int appBuild = 4;
+const String appVersion = '0.3.1';
+const int appBuild = 5;
