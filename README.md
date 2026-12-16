@@ -6,7 +6,7 @@
 
 | 项目 | 决定 |
 | --- | --- |
-| 平台 | 仅支持 Windows 10/11 |
+| 平台 | 仅支持 Windows 10/11 Android |
 | 界面 | Flutter Desktop（Dart 3.14+，Skia 渲染） |
 | 主核心 | sing-box `1.14.9` + Wintun `0.14.1` |
 | 辅助核心 | mihomo `1.19.35`（按需作为本地 SOCKS5 上游承载 SSR / Hysteria v1） |
