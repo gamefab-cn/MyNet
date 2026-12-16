@@ -9,13 +9,17 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
 import android.net.IpPrefix
+import android.net.LinkAddress
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.os.ParcelFileDescriptor
 import android.os.Process
+import android.system.Os
 import android.system.OsConstants
 import android.util.Log
 import androidx.core.app.NotificationCompat
@@ -89,9 +93,15 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     }
 
     private val serviceScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val networkThread by lazy {
+        HandlerThread("yunsuo-net-monitor").apply { start() }
+    }
+    private val networkHandler by lazy { Handler(networkThread.looper) }
     private var commandServer: CommandServer? = null
     private var tunFd: ParcelFileDescriptor? = null
     private var defaultCallback: ConnectivityManager.NetworkCallback? = null
+    @Volatile
+    private var currentUnderlyingNetwork: Network? = null
 
     private val connectivity by lazy {
         getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
@@ -130,6 +140,7 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun onDestroy() {
         stopVpnInternal(null)
         serviceScope.cancel()
+        runCatching { networkThread.quitSafely() }
         super.onDestroy()
     }
 
@@ -137,6 +148,7 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         try {
             ensureLibboxSetup(applicationContext)
             closeCoreLocked()
+            currentUnderlyingNetwork = findPhysicalInternetNetwork()
 
             val server = Libbox.newCommandServer(this, this)
             server.start()
@@ -238,7 +250,9 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
     override fun usePlatformAutoDetectInterfaceControl(): Boolean = true
 
     override fun autoDetectInterfaceControl(fd: Int) {
-        protect(fd)
+        if (!protect(fd)) {
+            Log.w(TAG, "protect(fd=$fd) returned false")
+        }
     }
 
     override fun openTun(options: TunOptions): Int {
@@ -248,6 +262,7 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val builder = Builder()
             .setSession("云梭")
             .setMtu(options.mtu)
+            .allowBypass()
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             builder.setMetered(false)
@@ -303,14 +318,24 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 }
             } else {
                 val inet4Routes = options.inet4RouteRange
+                var hasInet4Route = false
                 while (inet4Routes.hasNext()) {
+                    hasInet4Route = true
                     val addr = inet4Routes.next()
                     builder.addRoute(addr.address(), addr.prefix())
                 }
+                if (!hasInet4Route && options.inet4Address.hasNext()) {
+                    builder.addRoute("0.0.0.0", 0)
+                }
                 val inet6Routes = options.inet6RouteRange
+                var hasInet6Route = false
                 while (inet6Routes.hasNext()) {
+                    hasInet6Route = true
                     val addr = inet6Routes.next()
                     builder.addRoute(addr.address(), addr.prefix())
+                }
+                if (!hasInet6Route && options.inet6Address.hasNext()) {
+                    builder.addRoute("::", 0)
                 }
             }
 
@@ -334,6 +359,9 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
         val pfd = builder.establish() ?: error("android: failed to establish VPN interface")
         tunFd = pfd
+        currentUnderlyingNetwork?.let { underlying ->
+            runCatching { setUnderlyingNetworks(arrayOf(underlying)) }
+        }
         return pfd.fd
     }
 
@@ -374,14 +402,19 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 network: Network,
                 networkCapabilities: NetworkCapabilities,
             ) {
+                if (networkCapabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) {
+                    return
+                }
                 notifyInterface(network, listener)
             }
 
             override fun onLost(network: Network) {
-                val active = connectivity.activeNetwork
-                if (active != null) {
-                    notifyInterface(active, listener)
+                val fallback = findPhysicalInternetNetwork()
+                if (fallback != null) {
+                    notifyInterface(fallback, listener)
                 } else {
+                    currentUnderlyingNetwork = null
+                    runCatching { setUnderlyingNetworks(null) }
                     listener.updateDefaultInterface("", -1, false, false)
                 }
             }
@@ -390,24 +423,76 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         val request = NetworkRequest.Builder()
             .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
             .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
             .build()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            connectivity.registerBestMatchingNetworkCallback(request, callback, android.os.Handler(mainLooper))
+            connectivity.registerBestMatchingNetworkCallback(request, callback, networkHandler)
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+            runCatching {
+                connectivity.requestNetwork(request, callback, networkHandler)
+            }.onFailure {
+                connectivity.registerNetworkCallback(request, callback, networkHandler)
+            }
         } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            connectivity.registerNetworkCallback(request, callback, android.os.Handler(mainLooper))
+            connectivity.registerNetworkCallback(request, callback, networkHandler)
         } else {
             connectivity.registerNetworkCallback(request, callback)
         }
-        connectivity.activeNetwork?.let { notifyInterface(it, listener) }
+        val initial = currentUnderlyingNetwork?.takeIf { isUsablePhysicalNetwork(it) }
+            ?: findPhysicalInternetNetwork()
+        initial?.let { notifyInterface(it, listener) }
+    }
+
+    private fun resolveInterfaceIndex(ifName: String): Int {
+        val osIndex = runCatching { Os.if_nametoindex(ifName) }.getOrDefault(0)
+        if (osIndex > 0) return osIndex
+        val javaIndex = runCatching { NetworkInterface.getByName(ifName)?.index ?: 0 }.getOrDefault(0)
+        return if (javaIndex > 0) javaIndex else -1
+    }
+
+    private fun isUsablePhysicalNetwork(network: Network?): Boolean {
+        network ?: return false
+        val caps = connectivity.getNetworkCapabilities(network) ?: return false
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return false
+        if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) return false
+        return connectivity.getLinkProperties(network)?.interfaceName != null
+    }
+
+    private fun findPhysicalInternetNetwork(): Network? {
+        val active = connectivity.activeNetwork
+        if (isUsablePhysicalNetwork(active)) return active
+        val candidates = connectivity.allNetworks.filter { isUsablePhysicalNetwork(it) }
+        return candidates.firstOrNull { net ->
+            connectivity.getNetworkCapabilities(net)
+                ?.hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED) == true
+        } ?: candidates.firstOrNull()
     }
 
     private fun notifyInterface(network: Network, listener: InterfaceUpdateListener) {
-        val linkProperties = connectivity.getLinkProperties(network) ?: return
         val caps = connectivity.getNetworkCapabilities(network) ?: return
-        val ifName = linkProperties.interfaceName ?: return
-        val ifIndex = runCatching { NetworkInterface.getByName(ifName)?.index ?: -1 }.getOrDefault(-1)
-        val isExpensive = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
-        listener.updateDefaultInterface(ifName, ifIndex, isExpensive, false)
+        if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) ||
+            caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
+        ) {
+            return
+        }
+        for (attempt in 0 until 5) {
+            val linkProperties = connectivity.getLinkProperties(network)
+            val ifName = linkProperties?.interfaceName
+            if (!ifName.isNullOrBlank()) {
+                val ifIndex = resolveInterfaceIndex(ifName)
+                if (ifIndex > 0) {
+                    val isExpensive = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
+                    currentUnderlyingNetwork = network
+                    runCatching { setUnderlyingNetworks(arrayOf(network)) }
+                    VpnStateBus.emitLog("默认物理网卡：$ifName (index=$ifIndex)")
+                    listener.updateDefaultInterface(ifName, ifIndex, isExpensive, false)
+                    return
+                }
+            }
+            if (attempt < 4) {
+                runCatching { Thread.sleep(50) }
+            }
+        }
     }
 
     override fun closeDefaultInterfaceMonitor(listener: InterfaceUpdateListener?) {
@@ -425,13 +510,25 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
         for (network in networks) {
             val lp = connectivity.getLinkProperties(network) ?: continue
             val caps = connectivity.getNetworkCapabilities(network) ?: continue
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
             val ifName = lp.interfaceName ?: continue
-            val sysIf = sysInterfaces.find { it.name == ifName } ?: continue
+            val ifIndex = resolveInterfaceIndex(ifName)
+            if (ifIndex <= 0) continue
+            val sysIf = sysInterfaces.find { it.name == ifName }
+
+            val cidrList = lp.linkAddresses.mapNotNull { it.toCidr() }.ifEmpty {
+                sysIf?.interfaceAddresses?.map { it.toCidr() }.orEmpty()
+            }
+            val mtuValue = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q && lp.mtu > 0) {
+                lp.mtu
+            } else {
+                runCatching { sysIf?.mtu ?: 1500 }.getOrDefault(1500)
+            }
 
             val iface = LibboxNetworkInterface().apply {
                 name = ifName
-                index = sysIf.index
-                mtu = runCatching { sysIf.mtu }.getOrDefault(1500)
+                index = ifIndex
+                mtu = mtuValue
                 type = when {
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) -> Libbox.InterfaceTypeWIFI
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) -> Libbox.InterfaceTypeCellular
@@ -444,19 +541,21 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
                 gateway = SimpleStringIterator(
                     lp.routes
                         .filter { it.destination.prefixLength == 0 }
-                        .mapNotNull { it.gateway?.hostAddress },
+                        .mapNotNull { it.gateway }
+                        .filterNot { it.isAnyLocalAddress }
+                        .mapNotNull { it.hostAddress },
                 )
-                addresses = SimpleStringIterator(
-                    sysIf.interfaceAddresses.map { it.toCidr() },
-                )
+                addresses = SimpleStringIterator(cidrList)
                 var flags = 0
                 if (caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
                     flags = flags or OsConstants.IFF_UP or OsConstants.IFF_RUNNING
                 }
-                if (sysIf.isLoopback) flags = flags or OsConstants.IFF_LOOPBACK
-                if (sysIf.isPointToPoint) flags = flags or OsConstants.IFF_POINTOPOINT
-                if (runCatching { sysIf.supportsMulticast() }.getOrDefault(false)) {
-                    flags = flags or OsConstants.IFF_MULTICAST
+                if (sysIf != null) {
+                    if (sysIf.isLoopback) flags = flags or OsConstants.IFF_LOOPBACK
+                    if (sysIf.isPointToPoint) flags = flags or OsConstants.IFF_POINTOPOINT
+                    if (runCatching { sysIf.supportsMulticast() }.getOrDefault(false)) {
+                        flags = flags or OsConstants.IFF_MULTICAST
+                    }
                 }
                 this.flags = flags
                 metered = !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED)
@@ -535,6 +634,16 @@ class YunSuoVpnService : VpnService(), PlatformInterface, CommandServerHandler {
 
     private fun RoutePrefix.toIpPrefix(): IpPrefix {
         return IpPrefix(InetAddress.getByName(address()), prefix())
+    }
+
+    private fun LinkAddress.toCidr(): String? {
+        val addr = address ?: return null
+        val host = if (addr is Inet6Address) {
+            Inet6Address.getByAddress(addr.address).hostAddress
+        } else {
+            addr.hostAddress
+        } ?: return null
+        return "$host/$prefixLength"
     }
 
     private fun InterfaceAddress.toCidr(): String {

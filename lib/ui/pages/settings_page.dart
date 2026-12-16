@@ -63,7 +63,9 @@ class _SettingsPageState extends State<SettingsPage> {
     _logLevel = s.logLevel;
     _tunInterface = TextEditingController(text: s.tun.interfaceName);
     _tunMtu = TextEditingController(text: '${s.tun.mtu}');
-    _tunStack = s.tun.stack;
+    _tunStack = AppPlatform.isAndroid && s.tun.stack == 'system'
+        ? 'gvisor'
+        : s.tun.stack;
     _tunAutoRoute = s.tun.autoRoute;
     _tunStrictRoute = s.tun.strictRoute;
     final d = controller.dns;
@@ -818,19 +820,24 @@ class _SettingsPageState extends State<SettingsPage> {
                               flex: 1,
                               width: AppPlatform.isAndroid ? null : 190,
                               child: DropdownButtonFormField<String>(
-                                initialValue: _tunStack,
+                                initialValue:
+                                    AppPlatform.isAndroid &&
+                                        _tunStack == 'system'
+                                    ? 'gvisor'
+                                    : _tunStack,
                                 decoration: _decoration('协议栈'),
                                 dropdownColor: MyNetColors.panelElevated,
-                                items: const [
-                                  DropdownMenuItem(
-                                    value: 'system',
-                                    child: Text('system'),
-                                  ),
-                                  DropdownMenuItem(
+                                items: [
+                                  if (!AppPlatform.isAndroid)
+                                    const DropdownMenuItem(
+                                      value: 'system',
+                                      child: Text('system'),
+                                    ),
+                                  const DropdownMenuItem(
                                     value: 'gvisor',
                                     child: Text('gvisor'),
                                   ),
-                                  DropdownMenuItem(
+                                  const DropdownMenuItem(
                                     value: 'mixed',
                                     child: Text('mixed'),
                                   ),

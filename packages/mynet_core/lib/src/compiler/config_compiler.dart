@@ -207,15 +207,21 @@ class ConfigCompiler {
     ];
     if (isTun) {
       final autoRoute = settings.tun.autoRoute;
+      final tunStack = androidVpn && settings.tun.stack == 'system'
+          ? 'gvisor'
+          : settings.tun.stack;
+      final tunAddresses = androidVpn && dns.strategy == 'ipv4_only'
+          ? const ['172.19.0.1/30']
+          : const ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'];
       inbounds.add({
         'type': 'tun',
         'tag': 'tun-in',
         if (!androidVpn) 'interface_name': settings.tun.interfaceName,
-        'address': ['172.19.0.1/30', 'fdfe:dcba:9876::1/126'],
+        'address': tunAddresses,
         'mtu': settings.tun.mtu,
         'auto_route': autoRoute,
         'strict_route': autoRoute && settings.tun.strictRoute,
-        'stack': settings.tun.stack,
+        'stack': tunStack,
         if (tunExcludeAddresses.isNotEmpty)
           'route_exclude_address': [
             for (final address in tunExcludeAddresses) _asCidr(address),

@@ -202,7 +202,27 @@ void main() {
     final inbounds = compiled.config['inbounds'] as List;
     final tun = inbounds.firstWhere((e) => e['type'] == 'tun') as Map;
     expect(tun.containsKey('interface_name'), isFalse);
+    expect(tun['stack'], 'gvisor');
+    expect(tun['address'], ['172.19.0.1/30']);
     expect(tun['exclude_package'], ['com.example.bank', 'com.android.vending']);
+
+    final mixedCompiled = compiler.compile(
+      settings: AppSettings(
+        activeProfileId: profile.id,
+        routingMode: RoutingMode.global,
+        tun: TunSettings(stack: 'mixed'),
+      ),
+      profiles: [profile],
+      routing: RoutingConfig(),
+      dns: DnsConfig(strategy: 'prefer_ipv4'),
+      apiSecret: 'android-secret',
+      androidVpn: true,
+    );
+    final mixedTun = (mixedCompiled.config['inbounds'] as List).firstWhere(
+      (e) => e['type'] == 'tun',
+    ) as Map;
+    expect(mixedTun['stack'], 'mixed');
+    expect(mixedTun['address'], ['172.19.0.1/30', 'fdfe:dcba:9876::1/126']);
 
     final ssr = ProxyProfile(
       id: 'ssr-1',
