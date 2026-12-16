@@ -80,8 +80,7 @@ class _MyNetAppState extends State<MyNetApp> {
 
   void _setupHotkeys() {
     _hotkeys.attach((mode) {
-      if (widget.controller.busy) return;
-      unawaited(widget.controller.setRoutingMode(mode));
+      unawaited(widget.controller.switchRoutingModeByHotkey(mode));
     });
     widget.controller.onSyncHotkeys = _hotkeys.apply;
     unawaited(
@@ -205,8 +204,15 @@ class _MyNetAppState extends State<MyNetApp> {
             ? MenuItemState.checked
             : MenuItemState.unchecked;
     }
-    _tray?.setTooltip(controller.connected ? '云梭 · 已连接' : '云梭 · 未连接');
-    _window?.title = controller.connected ? '云梭 · 已连接' : '云梭';
+    final modeText = switch (controller.settings.routingMode) {
+      RoutingMode.rule => '规则',
+      RoutingMode.global => '全局',
+      RoutingMode.direct => '直连',
+    };
+    _tray?.setTooltip(
+      controller.connected ? '云梭 · 已连接（$modeText）' : '云梭 · 未连接（$modeText）',
+    );
+    _window?.title = controller.connected ? '云梭 · 已连接（$modeText）' : '云梭';
   }
 
   Future<void> _exitApp() async {

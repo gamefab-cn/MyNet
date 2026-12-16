@@ -588,7 +588,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             const SizedBox(height: 6),
                             _toggleRow(
                               title: '登录 Windows 后自动启动',
-                              subtitle: '仅写入当前用户启动项，不会安装系统服务。',
+                              subtitle: '仅写入当前用户启动项，不会安装系统服务；启动后若已设置使用中的节点，将自动连接一次。',
                               value: controller.settings.launchAtStartup,
                               onChanged: (value) async {
                                 final messenger = ScaffoldMessenger.maybeOf(

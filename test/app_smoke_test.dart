@@ -64,6 +64,8 @@ void main() {
     await tester.tap(find.text('路由'));
     await tester.pumpAndSettle();
     expect(find.textContaining('全局快捷键：'), findsOneWidget);
+    expect(find.text('geosite-geolocation-!cn'), findsOneWidget);
+    expect(find.text('geosite-cn'), findsOneWidget);
     await tester.tap(find.widgetWithText(OutlinedButton, '规则集'));
     await tester.pumpAndSettle();
     expect(find.text('规则集镜像源'), findsOneWidget);
@@ -76,7 +78,7 @@ void main() {
     await tester.enterText(find.byType(TextField).last, 'example.org');
     await tester.tap(find.widgetWithText(FilledButton, '添加'));
     await tester.pumpAndSettle();
-    expect(controller.routing.rules, hasLength(1));
+    expect(controller.routing.rules, hasLength(3));
     expect(find.text('example.org'), findsOneWidget);
 
     await tester.tap(find.text('订阅'));

@@ -8,6 +8,7 @@ import '../models/dns_config.dart';
 import '../models/proxy_profile.dart';
 import '../models/routing.dart';
 import '../models/rule_set.dart';
+import '../models/rule_set_presets.dart';
 import '../models/subscription.dart';
 
 /// Plain-text portable configuration store.
@@ -49,9 +50,9 @@ class ConfigStore {
     if (!settingsFile.existsSync()) saveSettings(AppSettings());
     if (!profilesFile.existsSync()) saveProfiles([]);
     if (!subscriptionsFile.existsSync()) saveSubscriptions([]);
-    if (!routingFile.existsSync()) saveRouting(RoutingConfig());
+    if (!routingFile.existsSync()) saveRouting(createDefaultRoutingConfig());
     if (!dnsFile.existsSync()) saveDns(DnsConfig());
-    if (!ruleSetsFile.existsSync()) saveRuleSets([]);
+    if (!ruleSetsFile.existsSync()) saveRuleSets(createDefaultRuleSets());
   }
 
   AppSettings loadSettings() {

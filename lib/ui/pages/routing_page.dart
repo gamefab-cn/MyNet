@@ -236,61 +236,84 @@ class _RuleTile extends StatelessWidget {
               })
               .join('、')
         : rule.value;
-    return Panel(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
-      child: Row(
-        children: [
-          Switch(
-            value: rule.enabled,
-            onChanged: interactive
-                ? (value) => controller.updateRuleEnabled(rule.id, value)
-                : null,
-          ),
-          const SizedBox(width: 6),
-          Pill(label: ruleKindLabel(rule.kind), color: MyNetColors.cyan),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Text(
-              displayValue,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: const TextStyle(
-                fontSize: 13,
-                color: MyNetColors.text,
-                fontFamily: 'Consolas',
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final compact = constraints.maxWidth < 520;
+        final leading = Row(
+          children: [
+            Switch(
+              value: rule.enabled,
+              onChanged: interactive
+                  ? (value) => controller.updateRuleEnabled(rule.id, value)
+                  : null,
+            ),
+            const SizedBox(width: 6),
+            Pill(label: ruleKindLabel(rule.kind), color: MyNetColors.cyan),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Text(
+                displayValue,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 13,
+                  color: MyNetColors.text,
+                  fontFamily: 'Consolas',
+                ),
               ),
             ),
-          ),
-          const SizedBox(width: 10),
-          Pill(label: ruleActionLabel(rule.action), color: actionColor),
-          const SizedBox(width: 10),
-          IconButton(
-            tooltip: '上移',
-            onPressed: interactive && index > 0
-                ? () => controller.moveRule(rule.id, -1)
-                : null,
-            icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 20),
-          ),
-          IconButton(
-            tooltip: '下移',
-            onPressed: interactive && index < total - 1
-                ? () => controller.moveRule(rule.id, 1)
-                : null,
-            icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
-          ),
-          IconButton(
-            tooltip: '删除',
-            onPressed: interactive
-                ? () => controller.deleteRule(rule.id)
-                : null,
-            icon: const Icon(
-              Icons.delete_outline_rounded,
-              size: 19,
-              color: MyNetColors.textMuted,
+            if (!compact) ...[
+              const SizedBox(width: 10),
+              Pill(label: ruleActionLabel(rule.action), color: actionColor),
+            ],
+          ],
+        );
+        final controls = Row(
+          mainAxisSize: compact ? MainAxisSize.max : MainAxisSize.min,
+          children: [
+            if (compact) ...[
+              const SizedBox(width: 6),
+              Pill(label: ruleActionLabel(rule.action), color: actionColor),
+              const Spacer(),
+            ] else
+              const SizedBox(width: 10),
+            IconButton(
+              tooltip: '上移',
+              onPressed: interactive && index > 0
+                  ? () => controller.moveRule(rule.id, -1)
+                  : null,
+              icon: const Icon(Icons.keyboard_arrow_up_rounded, size: 20),
             ),
-          ),
-        ],
-      ),
+            IconButton(
+              tooltip: '下移',
+              onPressed: interactive && index < total - 1
+                  ? () => controller.moveRule(rule.id, 1)
+                  : null,
+              icon: const Icon(Icons.keyboard_arrow_down_rounded, size: 20),
+            ),
+            IconButton(
+              tooltip: '删除',
+              onPressed: interactive
+                  ? () => controller.deleteRule(rule.id)
+                  : null,
+              icon: const Icon(
+                Icons.delete_outline_rounded,
+                size: 19,
+                color: MyNetColors.textMuted,
+              ),
+            ),
+          ],
+        );
+        return Panel(
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          child: compact
+              ? Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [leading, controls],
+                )
+              : Row(children: [Expanded(child: leading), controls]),
+        );
+      },
     );
   }
 }
@@ -742,122 +765,128 @@ class _RuleSetManagerDialogState extends State<_RuleSetManagerDialog> {
                   ),
                 )
               else
-                SizedBox(
-                  height: 240,
-                  child: ListView.separated(
-                    shrinkWrap: true,
-                    itemCount: entries.length,
-                    separatorBuilder: (_, _) => const SizedBox(height: 8),
-                    itemBuilder: (context, index) {
-                      final entry = entries[index];
-                      return Container(
-                        padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
-                        decoration: BoxDecoration(
-                          color: MyNetColors.background.withValues(alpha: 0.4),
-                          borderRadius: BorderRadius.circular(10),
-                          border: Border.all(color: MyNetColors.border),
-                        ),
-                        child: Row(
-                          children: [
-                            Switch(
-                              value: entry.enabled,
-                              onChanged: _working
-                                  ? null
-                                  : (value) async {
-                                      await controller.toggleRuleSetEnabled(
-                                        entry.id,
-                                        value,
-                                      );
-                                      if (mounted) setState(() {});
-                                    },
+                Column(
+                  children: [
+                    for (var i = 0; i < entries.length; i++) ...[
+                      () {
+                        final entry = entries[i];
+                        return Container(
+                          padding: const EdgeInsets.fromLTRB(12, 8, 6, 8),
+                          decoration: BoxDecoration(
+                            color: MyNetColors.background.withValues(
+                              alpha: 0.4,
                             ),
-                            const SizedBox(width: 8),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Row(
-                                    children: [
-                                      Flexible(
-                                        child: Text(
-                                          entry.name,
-                                          maxLines: 1,
-                                          overflow: TextOverflow.ellipsis,
-                                          style: const TextStyle(
-                                            fontSize: 13,
-                                            fontWeight: FontWeight.w600,
-                                            color: MyNetColors.text,
+                            borderRadius: BorderRadius.circular(10),
+                            border: Border.all(color: MyNetColors.border),
+                          ),
+                          child: Row(
+                            children: [
+                              Switch(
+                                value: entry.enabled,
+                                onChanged: _working
+                                    ? null
+                                    : (value) async {
+                                        await controller.toggleRuleSetEnabled(
+                                          entry.id,
+                                          value,
+                                        );
+                                        if (mounted) setState(() {});
+                                      },
+                              ),
+                              const SizedBox(width: 8),
+                              Expanded(
+                                child: Column(
+                                  crossAxisAlignment: CrossAxisAlignment.start,
+                                  children: [
+                                    Row(
+                                      children: [
+                                        Flexible(
+                                          child: Text(
+                                            entry.name,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                              fontSize: 13,
+                                              fontWeight: FontWeight.w600,
+                                              color: MyNetColors.text,
+                                            ),
                                           ),
                                         ),
-                                      ),
-                                      const SizedBox(width: 8),
-                                      Pill(
-                                        label: switch (entry.format) {
-                                          'binary' => 'SRS',
-                                          'source' => 'JSON',
-                                          _ => '未知',
-                                        },
-                                        color: MyNetColors.cyan,
-                                      ),
-                                    ],
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    LogRedactor.redactUrl(entry.url),
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis,
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: MyNetColors.textMuted,
-                                      fontFamily: 'Consolas',
+                                        const SizedBox(width: 8),
+                                        Pill(
+                                          label: switch (entry.format) {
+                                            'binary' => 'SRS',
+                                            'source' => 'JSON',
+                                            _ => '未知',
+                                          },
+                                          color: MyNetColors.cyan,
+                                        ),
+                                      ],
                                     ),
-                                  ),
-                                  const SizedBox(height: 3),
-                                  Text(
-                                    '上次更新：${formatTimestamp(entry.lastUpdatedAt)}',
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: MyNetColors.textMuted,
-                                    ),
-                                  ),
-                                  if (entry.lastError != null) ...[
-                                    const SizedBox(height: 4),
+                                    const SizedBox(height: 3),
                                     Text(
-                                      entry.lastError!,
-                                      maxLines: 2,
+                                      LogRedactor.redactUrl(entry.url),
+                                      maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: const TextStyle(
                                         fontSize: 11,
-                                        color: MyNetColors.orange,
+                                        color: MyNetColors.textMuted,
+                                        fontFamily: 'Consolas',
                                       ),
                                     ),
+                                    const SizedBox(height: 3),
+                                    Text(
+                                      entry.lastUpdatedAt == null
+                                          ? '尚未下载（首次连接时自动下载）'
+                                          : '上次更新：${formatTimestamp(entry.lastUpdatedAt)}',
+                                      style: const TextStyle(
+                                        fontSize: 11,
+                                        color: MyNetColors.textMuted,
+                                      ),
+                                    ),
+                                    if (entry.lastError != null) ...[
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        entry.lastError!,
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 11,
+                                          color: MyNetColors.orange,
+                                        ),
+                                      ),
+                                    ],
                                   ],
-                                ],
+                                ),
                               ),
-                            ),
-                            IconButton(
-                              tooltip: '更新',
-                              onPressed: _working || controller.busy
-                                  ? null
-                                  : () => _update(entry),
-                              icon: const Icon(Icons.refresh_rounded, size: 19),
-                            ),
-                            IconButton(
-                              tooltip: '删除',
-                              onPressed: _working || controller.busy
-                                  ? null
-                                  : () => _delete(entry),
-                              icon: const Icon(
-                                Icons.delete_outline_rounded,
-                                size: 19,
-                                color: MyNetColors.textMuted,
+                              IconButton(
+                                tooltip: '更新',
+                                onPressed: _working || controller.busy
+                                    ? null
+                                    : () => _update(entry),
+                                icon: const Icon(
+                                  Icons.refresh_rounded,
+                                  size: 19,
+                                ),
                               ),
-                            ),
-                          ],
-                        ),
-                      );
-                    },
-                  ),
+                              IconButton(
+                                tooltip: '删除',
+                                onPressed: _working || controller.busy
+                                    ? null
+                                    : () => _delete(entry),
+                                icon: const Icon(
+                                  Icons.delete_outline_rounded,
+                                  size: 19,
+                                  color: MyNetColors.textMuted,
+                                ),
+                              ),
+                            ],
+                          ),
+                        );
+                      }(),
+                      if (i + 1 < entries.length) const SizedBox(height: 8),
+                    ],
+                  ],
                 ),
             ],
           ),

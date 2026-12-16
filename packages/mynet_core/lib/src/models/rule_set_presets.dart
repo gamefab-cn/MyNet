@@ -1,3 +1,6 @@
+import 'routing.dart';
+import 'rule_set.dart';
+
 /// Mirror sources for default sing-box binary rule-sets (`.srs`).
 enum RuleSetMirrorSource {
   metaCubeXCdn('MetaCubeX/meta-rules-dat (CDN)'),
@@ -159,3 +162,48 @@ const List<RuleSetPreset> defaultRuleSetPresets = [
     sagerNetFile: 'geoip-telegram.srs',
   ),
 ];
+
+const String defaultRuleSetCnId = 'rs_geosite_cn';
+const String defaultRuleSetNonCnId = 'rs_geosite_geolocation_not_cn';
+
+/// Default rule-sets provisioned for fresh installations (`geosite-cn` and
+/// `geosite-geolocation-!cn` from MetaCubeX CDN).
+List<RuleSetEntry> createDefaultRuleSets() => [
+  RuleSetEntry(
+    id: defaultRuleSetCnId,
+    name: 'geosite-cn',
+    url:
+        'https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/cn.srs',
+    format: 'binary',
+    enabled: true,
+  ),
+  RuleSetEntry(
+    id: defaultRuleSetNonCnId,
+    name: 'geosite-geolocation-!cn',
+    url:
+        'https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/geolocation-!cn.srs',
+    format: 'binary',
+    enabled: true,
+  ),
+];
+
+/// Default routing rules for fresh installations: non-CN domains via proxy,
+/// CN domains direct, matching top-to-bottom.
+RoutingConfig createDefaultRoutingConfig() => RoutingConfig(
+  rules: [
+    RoutingRule(
+      id: 'rule_default_non_cn_proxy',
+      kind: RuleKind.ruleSet,
+      value: defaultRuleSetNonCnId,
+      action: RouteAction.proxy,
+      enabled: true,
+    ),
+    RoutingRule(
+      id: 'rule_default_cn_direct',
+      kind: RuleKind.ruleSet,
+      value: defaultRuleSetCnId,
+      action: RouteAction.direct,
+      enabled: true,
+    ),
+  ],
+);

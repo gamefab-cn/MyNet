@@ -13,7 +13,11 @@ import 'version.dart';
 
 /// Application state and orchestration for the MyNet desktop UI.
 class AppController extends ChangeNotifier {
-  AppController({this.dataDirOverride, this.exeDirOverride});
+  AppController({
+    this.dataDirOverride,
+    this.exeDirOverride,
+    this.autoConnectOnStartup = true,
+  });
 
   static const String _latencyTestUrl =
       'https://cp.cloudflare.com/generate_204';
@@ -21,6 +25,7 @@ class AppController extends ChangeNotifier {
 
   final String? dataDirOverride;
   final String? exeDirOverride;
+  final bool autoConnectOnStartup;
 
   late Directory dataDir;
   late String exeDirPath;
@@ -60,8 +65,10 @@ class AppController extends ChangeNotifier {
   Timer? _heartbeatTimer;
   Timer? _autoUpdateTimer;
   Timer? _initialSubTimer;
+  Timer? _initialRuleSetTimer;
   Timer? _initialUpdateTimer;
   Timer? _logNotifyTimer;
+  Future<void>? _ensuringRuleSetsFuture;
   bool _heartbeatInFlight = false;
   bool _autoUpdating = false;
   bool _disposed = false;
@@ -81,6 +88,10 @@ class AppController extends ChangeNotifier {
   double? _updateProgress;
   Timer? _updateTimer;
   Future<List<RoutingMode>> Function(RoutingHotkeys hotkeys)? onSyncHotkeys;
+  RoutingMode? _pendingRoutingMode;
+  bool _pendingRoutingForceReconnect = false;
+  bool _pendingRoutingConnectIfDisconnected = false;
+  String? _pendingRoutingSource;
 
   bool get initialized => _initialized;
   bool get busy => _busy;
@@ -223,7 +234,7 @@ class AppController extends ChangeNotifier {
       unawaited(_syncAndroidInitialState());
     } else {
       unawaited(_loadCoreVersion());
-      unawaited(_reconcileHelperAtStartup());
+      unawaited(_runDesktopStartupTasks());
     }
     _autoUpdateTimer = Timer.periodic(
       const Duration(minutes: 15),
@@ -232,6 +243,10 @@ class AppController extends ChangeNotifier {
     _initialSubTimer = Timer(
       const Duration(seconds: 5),
       _autoUpdateDueSubscriptions,
+    );
+    _initialRuleSetTimer = Timer(
+      const Duration(seconds: 2),
+      () => unawaited(_prefetchMissingRuleSets()),
     );
     _updateTimer = Timer.periodic(const Duration(hours: 6), (_) {
       if (settings.autoCheckUpdates) {
@@ -329,6 +344,25 @@ class AppController extends ChangeNotifier {
     }
   }
 
+  Future<void> _runDesktopStartupTasks() async {
+    await _reconcileHelperAtStartup();
+    if (_disposed ||
+        _shuttingDown ||
+        _connected ||
+        _busy ||
+        _killSwitchTripped ||
+        !autoConnectOnStartup) {
+      return;
+    }
+    if (!settings.launchAtStartup) return;
+    final active = activeProfile;
+    if (active == null || !active.enabled) return;
+    if (!coreExists) return;
+    if (settings.proxyMode == ProxyMode.tun && !helperExists) return;
+    _addLog('开机自启已启用，正在自动连接节点：${active.displayName}');
+    await connect();
+  }
+
   void _ensureActiveProfile() {
     if (settings.activeProfileId != null &&
         profiles.any((p) => p.id == settings.activeProfileId)) {
@@ -407,6 +441,7 @@ class AppController extends ChangeNotifier {
     _heartbeatTimer?.cancel();
     _autoUpdateTimer?.cancel();
     _initialSubTimer?.cancel();
+    _initialRuleSetTimer?.cancel();
     _initialUpdateTimer?.cancel();
     _updateTimer?.cancel();
     _logNotifyTimer?.cancel();
@@ -443,12 +478,100 @@ class AppController extends ChangeNotifier {
     if (_connected) await connect();
   }
 
-  Future<void> setRoutingMode(RoutingMode mode) async {
-    if (settings.routingMode == mode) return;
-    settings.routingMode = mode;
-    store.saveSettings(settings);
-    _safeNotify();
-    if (_connected) await connect();
+  Future<void> setRoutingMode(
+    RoutingMode mode, {
+    bool forceReconnect = false,
+    bool connectIfDisconnected = false,
+    String? sourceLabel,
+  }) async {
+    if (_shuttingDown || !_initialized) return;
+    if (_busy) {
+      _pendingRoutingMode = mode;
+      _pendingRoutingForceReconnect =
+          _pendingRoutingForceReconnect || forceReconnect;
+      _pendingRoutingConnectIfDisconnected =
+          _pendingRoutingConnectIfDisconnected || connectIfDisconnected;
+      _pendingRoutingSource = sourceLabel ?? _pendingRoutingSource;
+      return;
+    }
+    final changed = settings.routingMode != mode;
+    if (changed) {
+      settings.routingMode = mode;
+      store.saveSettings(settings);
+    }
+    if (sourceLabel != null) {
+      _addLog('通过$sourceLabel切换路由模式：${_routingModeLabel(mode)}');
+    }
+    if (changed || sourceLabel != null) {
+      _safeNotify();
+    }
+    if (_connected) {
+      if (changed || forceReconnect || _configDirty) {
+        await connect();
+      }
+    } else if (connectIfDisconnected && _canAutoConnectForMode(mode)) {
+      await connect();
+    }
+  }
+
+  Future<void> switchRoutingModeByHotkey(RoutingMode mode) {
+    return setRoutingMode(
+      mode,
+      forceReconnect: true,
+      connectIfDisconnected: true,
+      sourceLabel: '快捷键',
+    );
+  }
+
+  bool _canAutoConnectForMode(RoutingMode mode) {
+    if (!AppPlatform.isAndroid) {
+      if (!coreExists) return false;
+      if (settings.proxyMode == ProxyMode.tun && !helperExists) return false;
+    }
+    if (mode == RoutingMode.direct) return true;
+    final active = activeProfile;
+    return active != null && active.enabled;
+  }
+
+  static String _routingModeLabel(RoutingMode mode) {
+    return switch (mode) {
+      RoutingMode.rule => '规则',
+      RoutingMode.global => '全局',
+      RoutingMode.direct => '直连',
+    };
+  }
+
+  void _drainPendingRoutingMode() {
+    final pendingMode = _pendingRoutingMode;
+    if (pendingMode == null || _shuttingDown || _disposed) return;
+    final force = _pendingRoutingForceReconnect;
+    final connectIfOff = _pendingRoutingConnectIfDisconnected;
+    final source = _pendingRoutingSource;
+    _pendingRoutingMode = null;
+    _pendingRoutingForceReconnect = false;
+    _pendingRoutingConnectIfDisconnected = false;
+    _pendingRoutingSource = null;
+    unawaited(
+      setRoutingMode(
+        pendingMode,
+        forceReconnect: force,
+        connectIfDisconnected: connectIfOff,
+        sourceLabel: source,
+      ),
+    );
+  }
+
+  @visibleForTesting
+  void debugSetStateForTest({
+    bool? connected,
+    bool? busy,
+    ProxyMode? connectedMode,
+    bool drainPending = false,
+  }) {
+    if (connected != null) _connected = connected;
+    if (busy != null) _busy = busy;
+    if (connectedMode != null) _connectedMode = connectedMode;
+    if (drainPending) _drainPendingRoutingMode();
   }
 
   Future<void> setProxyMode(ProxyMode mode) async {
@@ -836,6 +959,104 @@ class AppController extends ChangeNotifier {
     _safeNotify();
   }
 
+  List<RuleSetEntry> _missingRequiredRuleSets() {
+    final referencedIds = <String>{};
+    for (final rule in routing.rules) {
+      if (!rule.enabled || rule.kind != RuleKind.ruleSet) continue;
+      for (final raw in rule.value.split(',')) {
+        final tag = raw.trim();
+        if (tag.isNotEmpty) referencedIds.add(tag);
+      }
+    }
+    if (referencedIds.isEmpty) return const [];
+    final missing = <RuleSetEntry>[];
+    for (final entry in ruleSets) {
+      if (!referencedIds.contains(entry.id) || !entry.enabled) continue;
+      final file = File(p.join(store.ruleSetsDir.path, entry.fileName));
+      if (!file.existsSync()) missing.add(entry);
+    }
+    return missing;
+  }
+
+  Future<void> _downloadRuleSetWithFallback(RuleSetEntry entry) async {
+    try {
+      await ruleSetService.update(entry, ruleSetsDir: store.ruleSetsDir);
+      return;
+    } catch (firstError) {
+      RuleSetPreset? matchedPreset;
+      for (final preset in defaultRuleSetPresets) {
+        if (preset.name == entry.name || preset.id == entry.name) {
+          matchedPreset = preset;
+          break;
+        }
+      }
+      if (matchedPreset == null) rethrow;
+      final originalUrl = entry.url;
+      Object lastError = firstError;
+      for (final mirror in const [
+        RuleSetMirrorSource.metaCubeXGhProxy,
+        RuleSetMirrorSource.sagerNetCdn,
+        RuleSetMirrorSource.sagerNetGhProxy,
+      ]) {
+        final fallbackUrl = matchedPreset.buildUrl(mirror);
+        if (fallbackUrl == originalUrl) continue;
+        entry.url = fallbackUrl;
+        try {
+          await ruleSetService.update(entry, ruleSetsDir: store.ruleSetsDir);
+          return;
+        } catch (err) {
+          lastError = err;
+        }
+      }
+      entry.url = originalUrl;
+      throw lastError;
+    }
+  }
+
+  Future<void> _ensureRequiredRuleSetsDownloaded({bool silent = false}) async {
+    final inflight = _ensuringRuleSetsFuture;
+    if (inflight != null) {
+      await inflight;
+    }
+    final missing = _missingRequiredRuleSets();
+    if (missing.isEmpty) return;
+    final task = () async {
+      for (final entry in missing) {
+        if (_shuttingDown || _disposed) break;
+        final file = File(p.join(store.ruleSetsDir.path, entry.fileName));
+        if (file.existsSync()) continue;
+        if (!silent) {
+          statusMessage = '正在下载规则集：${entry.name}…';
+          _safeNotify();
+        }
+        try {
+          await _downloadRuleSetWithFallback(entry);
+          if (_shuttingDown || _disposed) break;
+          store.saveRuleSets(ruleSets);
+          _addLog('已自动下载规则集：${entry.name}');
+        } catch (e) {
+          if (_shuttingDown || _disposed) break;
+          store.saveRuleSets(ruleSets);
+          _addLog('规则集「${entry.name}」自动下载失败：$e');
+          if (!silent) rethrow;
+        }
+      }
+    }();
+    _ensuringRuleSetsFuture = task;
+    try {
+      await task;
+    } finally {
+      if (identical(_ensuringRuleSetsFuture, task)) {
+        _ensuringRuleSetsFuture = null;
+      }
+    }
+  }
+
+  Future<void> _prefetchMissingRuleSets() async {
+    if (_disposed || _shuttingDown || _busy) return;
+    await _ensureRequiredRuleSetsDownloaded(silent: true);
+  }
+
   Future<void> testLatency(String profileId) async {
     if (_busy || latencyBusy || _shuttingDown) return;
     ProxyProfile? profile;
@@ -1167,7 +1388,27 @@ class AppController extends ChangeNotifier {
       if (!File(corePath).existsSync()) {
         throw ConfigCompileException('找不到 sing-box 核心：$corePath');
       }
-      if (_connected) {
+      if (settings.routingMode == RoutingMode.rule) {
+        await _ensureRequiredRuleSetsDownloaded();
+      }
+      final reuseHelper =
+          _connected &&
+          _connectedMode == ProxyMode.tun &&
+          settings.proxyMode == ProxyMode.tun &&
+          helper.hasSession;
+      if (reuseHelper) {
+        _heartbeatTimer?.cancel();
+        if (mihomo.state != CoreRuntimeState.stopped) {
+          try {
+            await mihomo.stop();
+          } catch (e) {
+            _addLog('停止 mihomo 上游失败：$e');
+          }
+        }
+        _usingMihomo = false;
+        _activeApiPort = null;
+        _activeApiSecret = null;
+      } else if (_connected) {
         await _disconnectActive(notify: false);
       } else {
         await _safeStopResidual();
@@ -1323,6 +1564,7 @@ class AppController extends ChangeNotifier {
     } finally {
       _busy = false;
       _safeNotify();
+      _drainPendingRoutingMode();
     }
   }
 
@@ -1390,6 +1632,7 @@ class AppController extends ChangeNotifier {
     } finally {
       _busy = false;
       _safeNotify();
+      _drainPendingRoutingMode();
     }
   }
 
@@ -1673,6 +1916,9 @@ class AppController extends ChangeNotifier {
   }
 
   Future<void> _connectAndroid() async {
+    if (settings.routingMode == RoutingMode.rule) {
+      await _ensureRequiredRuleSetsDownloaded();
+    }
     if (_connected) {
       await _disconnectActive(notify: false);
     } else {
@@ -1964,6 +2210,7 @@ class AppController extends ChangeNotifier {
     _heartbeatTimer?.cancel();
     _autoUpdateTimer?.cancel();
     _initialSubTimer?.cancel();
+    _initialRuleSetTimer?.cancel();
     _initialUpdateTimer?.cancel();
     _updateTimer?.cancel();
     _logNotifyTimer?.cancel();

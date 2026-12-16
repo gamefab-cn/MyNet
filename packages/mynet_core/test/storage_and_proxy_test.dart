@@ -69,6 +69,34 @@ void main() {
       final text = File(p.join(temp.path, 'settings.json')).readAsStringSync();
       expect(text, contains('"routingMode": "rule"'));
       expect(text, contains('"schemaVersion": 1'));
+
+      final ruleSets = store.loadRuleSets();
+      expect(ruleSets, hasLength(2));
+      expect(ruleSets[0].id, defaultRuleSetCnId);
+      expect(ruleSets[0].name, 'geosite-cn');
+      expect(ruleSets[0].format, 'binary');
+      expect(
+        ruleSets[0].url,
+        'https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/cn.srs',
+      );
+      expect(ruleSets[1].id, defaultRuleSetNonCnId);
+      expect(ruleSets[1].name, 'geosite-geolocation-!cn');
+      expect(ruleSets[1].format, 'binary');
+      expect(
+        ruleSets[1].url,
+        'https://cdn.jsdelivr.net/gh/MetaCubeX/meta-rules-dat@sing/geo/geosite/geolocation-!cn.srs',
+      );
+
+      final routing = store.loadRouting();
+      expect(routing.rules, hasLength(2));
+      expect(routing.rules[0].kind, RuleKind.ruleSet);
+      expect(routing.rules[0].value, defaultRuleSetNonCnId);
+      expect(routing.rules[0].action, RouteAction.proxy);
+      expect(routing.rules[0].enabled, isTrue);
+      expect(routing.rules[1].kind, RuleKind.ruleSet);
+      expect(routing.rules[1].value, defaultRuleSetCnId);
+      expect(routing.rules[1].action, RouteAction.direct);
+      expect(routing.rules[1].enabled, isTrue);
     });
 
     test('remembers modified settings and profile fields', () {

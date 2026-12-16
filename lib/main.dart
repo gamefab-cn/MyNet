@@ -6,7 +6,7 @@ import 'package:mynet_core/mynet_core.dart';
 import 'app.dart';
 import 'app_controller.dart';
 
-Future<void> main() async {
+Future<void> main(List<String> args) async {
   WidgetsFlutterBinding.ensureInitialized();
   WindowsSingleInstance? singleInstance;
   if (Platform.isWindows) {
@@ -24,8 +24,7 @@ Future<void> main() async {
       controller: controller,
       singleInstance: singleInstance,
       startMinimized:
-          Platform.isWindows &&
-          Platform.executableArguments.contains('--minimized'),
+          Platform.isWindows && args.contains('--minimized'),
     ),
   );
 }
