@@ -5,11 +5,13 @@ import 'package:mynet_core/mynet_core.dart';
 class DesktopHotkeys {
   static const MethodChannel _channel = MethodChannel('yunsuo/hotkeys');
 
-  void attach(void Function(RoutingMode mode) onTriggered) {
+  void attach(void Function(HotkeyAction action) onTriggered) {
     _channel.setMethodCallHandler((call) async {
       if (call.method == 'onHotkey' && call.arguments is String) {
-        final mode = RoutingMode.fromWire(call.arguments as String);
-        onTriggered(mode);
+        final action = HotkeyAction.fromWire(call.arguments as String);
+        if (action != null) {
+          onTriggered(action);
+        }
       }
     });
   }
@@ -18,15 +20,15 @@ class DesktopHotkeys {
     _channel.setMethodCallHandler(null);
   }
 
-  /// Registers all valid routing mode hotkeys on Windows and returns any modes
+  /// Registers all valid global hotkeys on Windows and returns any actions
   /// that failed to register (e.g. due to OS conflicts).
-  Future<List<RoutingMode>> apply(RoutingHotkeys hotkeys) async {
+  Future<List<HotkeyAction>> apply(RoutingHotkeys hotkeys) async {
     final payload = <String, Map<String, int>>{};
-    for (final mode in RoutingMode.values) {
-      final raw = hotkeys.forMode(mode);
+    for (final action in HotkeyAction.values) {
+      final raw = hotkeys.forAction(action);
       final spec = HotkeySpec.tryParse(raw);
       if (spec != null) {
-        payload[mode.name] = {'modifiers': spec.modifiers, 'vk': spec.vkCode};
+        payload[action.name] = {'modifiers': spec.modifiers, 'vk': spec.vkCode};
       }
     }
     try {
@@ -38,7 +40,8 @@ class DesktopHotkeys {
       if (rawFailed is List) {
         return rawFailed
             .whereType<String>()
-            .map(RoutingMode.fromWire)
+            .map(HotkeyAction.fromWire)
+            .whereType<HotkeyAction>()
             .toList();
       }
       return const [];

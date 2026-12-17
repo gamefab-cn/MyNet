@@ -12,6 +12,7 @@ namespace {
 constexpr int kHotkeyIdRule = 1;
 constexpr int kHotkeyIdGlobal = 2;
 constexpr int kHotkeyIdDirect = 3;
+constexpr int kHotkeyIdToggleConnection = 4;
 
 bool TryGetInt(const flutter::EncodableValue& value, int* out) {
   if (const auto* v32 = std::get_if<int32_t>(&value)) {
@@ -25,14 +26,15 @@ bool TryGetInt(const flutter::EncodableValue& value, int* out) {
   return false;
 }
 
-int ModeToHotkeyId(const std::string& mode) {
-  if (mode == "rule") return kHotkeyIdRule;
-  if (mode == "global") return kHotkeyIdGlobal;
-  if (mode == "direct") return kHotkeyIdDirect;
+int ActionToHotkeyId(const std::string& action) {
+  if (action == "rule") return kHotkeyIdRule;
+  if (action == "global") return kHotkeyIdGlobal;
+  if (action == "direct") return kHotkeyIdDirect;
+  if (action == "toggleConnection") return kHotkeyIdToggleConnection;
   return 0;
 }
 
-const char* HotkeyIdToMode(int id) {
+const char* HotkeyIdToAction(int id) {
   switch (id) {
     case kHotkeyIdRule:
       return "rule";
@@ -40,6 +42,8 @@ const char* HotkeyIdToMode(int id) {
       return "global";
     case kHotkeyIdDirect:
       return "direct";
+    case kHotkeyIdToggleConnection:
+      return "toggleConnection";
     default:
       return nullptr;
   }
@@ -108,7 +112,7 @@ void FlutterWindow::SetupHotkeyChannel() {
               const auto* spec =
                   std::get_if<flutter::EncodableMap>(&entry.second);
               if (mode == nullptr || spec == nullptr) continue;
-              const int id = ModeToHotkeyId(*mode);
+              const int id = ActionToHotkeyId(*mode);
               if (id == 0) continue;
               auto mod_it =
                   spec->find(flutter::EncodableValue("modifiers"));
@@ -144,6 +148,7 @@ void FlutterWindow::UnregisterAllHotkeys() {
   ::UnregisterHotKey(hwnd, kHotkeyIdRule);
   ::UnregisterHotKey(hwnd, kHotkeyIdGlobal);
   ::UnregisterHotKey(hwnd, kHotkeyIdDirect);
+  ::UnregisterHotKey(hwnd, kHotkeyIdToggleConnection);
 }
 
 void FlutterWindow::OnDestroy() {
@@ -175,11 +180,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
       flutter_controller_->engine()->ReloadSystemFonts();
       break;
     case WM_HOTKEY: {
-      const char* mode = HotkeyIdToMode(static_cast<int>(wparam));
-      if (mode != nullptr && hotkey_channel_) {
+      const char* action = HotkeyIdToAction(static_cast<int>(wparam));
+      if (action != nullptr && hotkey_channel_) {
         hotkey_channel_->InvokeMethod(
             "onHotkey",
-            std::make_unique<flutter::EncodableValue>(std::string(mode)));
+            std::make_unique<flutter::EncodableValue>(std::string(action)));
         return 0;
       }
       break;

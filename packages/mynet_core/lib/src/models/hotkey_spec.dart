@@ -187,17 +187,43 @@ class HotkeySpec {
   }
 }
 
-/// Configurable global hotkeys for switching routing modes on Windows.
+/// Configurable global hotkey actions on Windows desktop.
+enum HotkeyAction {
+  toggleConnection,
+  rule,
+  global,
+  direct;
+
+  static HotkeyAction? fromWire(String? value) {
+    for (final action in HotkeyAction.values) {
+      if (action.name == value) return action;
+    }
+    return null;
+  }
+
+  RoutingMode? get routingMode => switch (this) {
+    HotkeyAction.toggleConnection => null,
+    HotkeyAction.rule => RoutingMode.rule,
+    HotkeyAction.global => RoutingMode.global,
+    HotkeyAction.direct => RoutingMode.direct,
+  };
+}
+
+/// Configurable global hotkeys for connection control and switching routing
+/// modes on Windows.
 class RoutingHotkeys {
+  static const String defaultToggleConnection = 'Ctrl+Alt+0';
   static const String defaultRule = 'Ctrl+Alt+1';
   static const String defaultGlobal = 'Ctrl+Alt+2';
   static const String defaultDirect = 'Ctrl+Alt+3';
 
+  String toggleConnection;
   String rule;
   String global;
   String direct;
 
   RoutingHotkeys({
+    this.toggleConnection = defaultToggleConnection,
     this.rule = defaultRule,
     this.global = defaultGlobal,
     this.direct = defaultDirect,
@@ -205,6 +231,8 @@ class RoutingHotkeys {
 
   factory RoutingHotkeys.fromJson(Map<String, dynamic> json) {
     return RoutingHotkeys(
+      toggleConnection:
+          json['toggleConnection'] as String? ?? defaultToggleConnection,
       rule: json['rule'] as String? ?? defaultRule,
       global: json['global'] as String? ?? defaultGlobal,
       direct: json['direct'] as String? ?? defaultDirect,
@@ -212,13 +240,18 @@ class RoutingHotkeys {
   }
 
   Map<String, dynamic> toJson() => {
+    'toggleConnection': toggleConnection,
     'rule': rule,
     'global': global,
     'direct': direct,
   };
 
-  RoutingHotkeys copy() =>
-      RoutingHotkeys(rule: rule, global: global, direct: direct);
+  RoutingHotkeys copy() => RoutingHotkeys(
+    toggleConnection: toggleConnection,
+    rule: rule,
+    global: global,
+    direct: direct,
+  );
 
   String forMode(RoutingMode mode) => switch (mode) {
     RoutingMode.rule => rule,
@@ -226,8 +259,16 @@ class RoutingHotkeys {
     RoutingMode.direct => direct,
   };
 
+  String forAction(HotkeyAction action) => switch (action) {
+    HotkeyAction.toggleConnection => toggleConnection,
+    HotkeyAction.rule => rule,
+    HotkeyAction.global => global,
+    HotkeyAction.direct => direct,
+  };
+
   bool isEqual(RoutingHotkeys other) {
-    return rule == other.rule &&
+    return toggleConnection == other.toggleConnection &&
+        rule == other.rule &&
         global == other.global &&
         direct == other.direct;
   }

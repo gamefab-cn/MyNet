@@ -3,13 +3,16 @@ import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:mynet_core/mynet_core.dart';
-import 'package:tray_manager/tray_manager.dart';
+import 'package:tray_manager/tray_manager.dart' hide Image;
+import 'package:tray_manager/tray_manager.dart' as tm show Image;
 import 'package:window_manager/window_manager.dart';
 
 import 'app_controller.dart';
 import 'desktop_hotkeys.dart';
 import 'ui/shell.dart';
 import 'ui/theme.dart';
+
+enum _TrayIconTone { gray, yellow, green }
 
 class MyNetApp extends StatefulWidget {
   final AppController controller;
@@ -32,6 +35,9 @@ class _MyNetAppState extends State<MyNetApp> {
   TrayIcon? _tray;
   MenuItem? _connectItem;
   final Map<RoutingMode, MenuItem> _modeItems = {};
+  final Map<_TrayIconTone, tm.Image?> _trayIcons = {};
+  tm.Image? _fallbackTrayIcon;
+  _TrayIconTone? _activeTrayTone;
   final DesktopHotkeys _hotkeys = DesktopHotkeys();
   bool _allowClose = false;
   bool _exiting = false;
@@ -79,8 +85,13 @@ class _MyNetAppState extends State<MyNetApp> {
   }
 
   void _setupHotkeys() {
-    _hotkeys.attach((mode) {
-      unawaited(widget.controller.switchRoutingModeByHotkey(mode));
+    _hotkeys.attach((action) {
+      final mode = action.routingMode;
+      if (mode != null) {
+        unawaited(widget.controller.switchRoutingModeByHotkey(mode));
+      } else {
+        unawaited(widget.controller.toggleConnectionByHotkey());
+      }
     });
     widget.controller.onSyncHotkeys = _hotkeys.apply;
     unawaited(
@@ -88,11 +99,11 @@ class _MyNetAppState extends State<MyNetApp> {
         if (failed.isNotEmpty) {
           final labels = failed
               .map(
-                (m) =>
-                    '${m.name}(${widget.controller.settings.routingHotkeys.forMode(m)})',
+                (a) =>
+                    '${a.name}(${widget.controller.settings.routingHotkeys.forAction(a)})',
               )
               .join('、');
-          debugPrint('部分全局路由快捷键注册失败：$labels');
+          debugPrint('部分全局快捷键注册失败：$labels');
         }
       }),
     );
@@ -114,8 +125,16 @@ class _MyNetAppState extends State<MyNetApp> {
     final tray = TrayIcon.create();
     if (tray == null) return;
     _tray = tray;
-    final icon = ImageAsset.fromAsset('assets/tray_icon.ico');
-    if (icon != null) tray.icon = icon;
+    _trayIcons[_TrayIconTone.gray] =
+        ImageAsset.fromAsset('assets/tray_icon_gray.ico');
+    _trayIcons[_TrayIconTone.yellow] =
+        ImageAsset.fromAsset('assets/tray_icon_yellow.ico');
+    _trayIcons[_TrayIconTone.green] =
+        ImageAsset.fromAsset('assets/tray_icon_green.ico');
+    _fallbackTrayIcon = ImageAsset.fromAsset('assets/tray_icon.ico');
+    final initialIcon = _trayIcons[_TrayIconTone.gray] ?? _fallbackTrayIcon;
+    if (initialIcon != null) tray.icon = initialIcon;
+    _activeTrayTone = _TrayIconTone.gray;
     tray.setTooltip('云梭');
     final menu = Menu.create();
     if (menu == null) return;
@@ -191,18 +210,50 @@ class _MyNetAppState extends State<MyNetApp> {
     _refreshDesktopLabels();
   }
 
+  static String _formatMenuLabel(String base, String shortcut) {
+    final trimmed = shortcut.trim();
+    return trimmed.isEmpty ? base : '$base\t$trimmed';
+  }
+
+  static String _modeBaseLabel(RoutingMode mode) => switch (mode) {
+    RoutingMode.rule => '规则模式',
+    RoutingMode.global => '全局模式',
+    RoutingMode.direct => '直连模式',
+  };
+
   void _refreshDesktopLabels() {
     final controller = widget.controller;
+    final hotkeys = controller.settings.routingHotkeys;
     _connectItem?.label = controller.busy
         ? '正在处理…'
-        : (controller.connected ? '断开连接' : '连接');
+        : _formatMenuLabel(
+            controller.connected ? '断开连接' : '连接',
+            hotkeys.toggleConnection,
+          );
     _connectItem?.isEnabled = !controller.busy;
     for (final entry in _modeItems.entries) {
       entry.value
+        ..label = _formatMenuLabel(
+          _modeBaseLabel(entry.key),
+          hotkeys.forMode(entry.key),
+        )
         ..isEnabled = !controller.busy
         ..state = controller.settings.routingMode == entry.key
             ? MenuItemState.checked
             : MenuItemState.unchecked;
+    }
+    final targetTone = (!controller.connected ||
+            controller.settings.routingMode == RoutingMode.direct)
+        ? _TrayIconTone.gray
+        : (controller.settings.routingMode == RoutingMode.global
+              ? _TrayIconTone.green
+              : _TrayIconTone.yellow);
+    if (targetTone != _activeTrayTone) {
+      final nextIcon = _trayIcons[targetTone] ?? _fallbackTrayIcon;
+      if (nextIcon != null) {
+        _tray?.icon = nextIcon;
+      }
+      _activeTrayTone = targetTone;
     }
     final modeText = switch (controller.settings.routingMode) {
       RoutingMode.rule => '规则',

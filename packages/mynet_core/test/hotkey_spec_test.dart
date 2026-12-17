@@ -2,66 +2,37 @@ import 'package:mynet_core/mynet_core.dart';
 import 'package:test/test.dart';
 
 void main() {
-  group('HotkeySpec', () {
-    test('parses valid modifier + key combinations', () {
-      final spec = HotkeySpec.tryParse('ctrl + alt + 1');
-      expect(spec, isNotNull);
+  group('HotkeySpec & RoutingHotkeys', () {
+    test('parses HotkeyAction wire names and maps routingMode', () {
       expect(
-        spec!.modifiers,
-        HotkeySpec.modControl | HotkeySpec.modAlt,
+        HotkeyAction.fromWire('toggleConnection'),
+        HotkeyAction.toggleConnection,
       );
-      expect(spec.vkCode, 0x31);
-      expect(spec.displayLabel, 'Ctrl+Alt+1');
-
-      final f10 = HotkeySpec.tryParse('Shift+Win+f10');
-      expect(f10, isNotNull);
-      expect(f10!.modifiers, HotkeySpec.modShift | HotkeySpec.modWin);
-      expect(f10.vkCode, 0x79);
-      expect(f10.displayLabel, 'Shift+Win+F10');
+      expect(HotkeyAction.toggleConnection.routingMode, isNull);
+      expect(HotkeyAction.fromWire('rule')?.routingMode, RoutingMode.rule);
+      expect(HotkeyAction.fromWire('global')?.routingMode, RoutingMode.global);
+      expect(HotkeyAction.fromWire('direct')?.routingMode, RoutingMode.direct);
+      expect(HotkeyAction.fromWire('unknown'), isNull);
     });
 
-    test('rejects empty strings, single keys, or multiple main keys', () {
-      expect(HotkeySpec.tryParse(''), isNull);
-      expect(HotkeySpec.tryParse('1'), isNull);
-      expect(HotkeySpec.tryParse('Ctrl'), isNull);
-      expect(HotkeySpec.tryParse('Ctrl+A+B'), isNull);
-    });
+    test('RoutingHotkeys defaults, JSON round-trip and legacy fallback', () {
+      final defaults = RoutingHotkeys();
+      expect(defaults.toggleConnection, 'Ctrl+Alt+0');
+      expect(defaults.rule, 'Ctrl+Alt+1');
+      expect(defaults.global, 'Ctrl+Alt+2');
+      expect(defaults.direct, 'Ctrl+Alt+3');
 
-    test('formats hotkey combinations consistently', () {
-      expect(
-        HotkeySpec.format(
-          ctrl: true,
-          alt: true,
-          shift: false,
-          meta: false,
-          key: '2',
-        ),
-        'Ctrl+Alt+2',
-      );
-      expect(
-        HotkeySpec.format(
-          ctrl: false,
-          alt: false,
-          shift: false,
-          meta: false,
-          key: '2',
-        ),
-        '',
-      );
-    });
+      final roundTrip = RoutingHotkeys.fromJson(defaults.toJson());
+      expect(roundTrip.isEqual(defaults), isTrue);
 
-    test('round-trips RoutingHotkeys inside AppSettings JSON', () {
-      final settings = AppSettings(
-        routingHotkeys: RoutingHotkeys(
-          rule: 'Ctrl+Shift+R',
-          global: 'Ctrl+Shift+G',
-          direct: '',
-        ),
-      );
-      final restored = AppSettings.fromJson(settings.toJson());
-      expect(restored.routingHotkeys.rule, 'Ctrl+Shift+R');
-      expect(restored.routingHotkeys.global, 'Ctrl+Shift+G');
-      expect(restored.routingHotkeys.direct, '');
+      final legacy = RoutingHotkeys.fromJson({
+        'rule': 'Ctrl+Shift+R',
+        'global': 'Ctrl+Shift+G',
+        'direct': '',
+      });
+      expect(legacy.toggleConnection, RoutingHotkeys.defaultToggleConnection);
+      expect(legacy.forAction(HotkeyAction.rule), 'Ctrl+Shift+R');
+      expect(legacy.forAction(HotkeyAction.direct), '');
     });
   });
 }

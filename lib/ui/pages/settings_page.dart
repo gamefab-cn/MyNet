@@ -46,9 +46,9 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _fakeIpV4;
   late final TextEditingController _fakeIpV6;
   late RoutingHotkeys _draftHotkeys;
-  RoutingMode? _recordingMode;
-  final Map<RoutingMode, FocusNode> _hotkeyFocusNodes = {
-    for (final mode in RoutingMode.values) mode: FocusNode(),
+  HotkeyAction? _recordingAction;
+  final Map<HotkeyAction, FocusNode> _hotkeyFocusNodes = {
+    for (final action in HotkeyAction.values) action: FocusNode(),
   };
 
   AppController get controller => widget.controller;
@@ -221,17 +221,27 @@ class _SettingsPageState extends State<SettingsPage> {
   Future<void> _saveHotkeys() async {
     final normalized = RoutingHotkeys();
     final seen = <String>{};
-    for (final mode in RoutingMode.values) {
-      final raw = _draftHotkeys.forMode(mode).trim();
+    for (final action in HotkeyAction.values) {
+      final raw = _draftHotkeys.forAction(action).trim();
       if (raw.isEmpty) {
-        _setDraftHotkey(mode, '');
+        _setDraftHotkey(action, '');
+        switch (action) {
+          case HotkeyAction.toggleConnection:
+            normalized.toggleConnection = '';
+          case HotkeyAction.rule:
+            normalized.rule = '';
+          case HotkeyAction.global:
+            normalized.global = '';
+          case HotkeyAction.direct:
+            normalized.direct = '';
+        }
         continue;
       }
       final spec = HotkeySpec.tryParse(raw);
       if (spec == null) {
         showAppSnack(
           context,
-          '${routingLabel(mode)}模式快捷键无效：$raw',
+          '${_hotkeyActionLabel(action)}快捷键无效：$raw',
           error: true,
         );
         return;
@@ -239,17 +249,19 @@ class _SettingsPageState extends State<SettingsPage> {
       if (!seen.add(spec.displayLabel)) {
         showAppSnack(
           context,
-          '快捷键 ${spec.displayLabel} 重复，请为不同路由模式设置不同的组合键',
+          '快捷键 ${spec.displayLabel} 重复，请为不同操作设置不同的组合键',
           error: true,
         );
         return;
       }
-      switch (mode) {
-        case RoutingMode.rule:
+      switch (action) {
+        case HotkeyAction.toggleConnection:
+          normalized.toggleConnection = spec.displayLabel;
+        case HotkeyAction.rule:
           normalized.rule = spec.displayLabel;
-        case RoutingMode.global:
+        case HotkeyAction.global:
           normalized.global = spec.displayLabel;
-        case RoutingMode.direct:
+        case HotkeyAction.direct:
           normalized.direct = spec.displayLabel;
       }
     }
@@ -257,43 +269,54 @@ class _SettingsPageState extends State<SettingsPage> {
     final failed = await controller.updateRoutingHotkeys(normalized);
     if (!mounted) return;
     if (failed.isNotEmpty) {
-      final names = failed.map(routingLabel).join('、');
+      final names = failed.map(_hotkeyActionLabel).join('、');
       showAppSnack(
         context,
         '已保存，但 $names 快捷键注册失败（可能被其他程序占用）',
         error: true,
       );
     } else {
-      showAppSnack(context, '路由模式快捷键已保存并生效');
+      showAppSnack(context, '全局快捷键已保存并生效');
     }
     setState(() {});
   }
 
-  void _setDraftHotkey(RoutingMode mode, String value) {
-    switch (mode) {
-      case RoutingMode.rule:
+  void _setDraftHotkey(HotkeyAction action, String value) {
+    switch (action) {
+      case HotkeyAction.toggleConnection:
+        _draftHotkeys.toggleConnection = value;
+      case HotkeyAction.rule:
         _draftHotkeys.rule = value;
-      case RoutingMode.global:
+      case HotkeyAction.global:
         _draftHotkeys.global = value;
-      case RoutingMode.direct:
+      case HotkeyAction.direct:
         _draftHotkeys.direct = value;
     }
   }
 
+  static String _hotkeyActionLabel(HotkeyAction action) {
+    return switch (action) {
+      HotkeyAction.toggleConnection => '连接 / 断开',
+      HotkeyAction.rule => '规则模式',
+      HotkeyAction.global => '全局模式',
+      HotkeyAction.direct => '直连模式',
+    };
+  }
+
   void _resetDefaultHotkeys() {
     setState(() {
-      _recordingMode = null;
+      _recordingAction = null;
       _draftHotkeys = RoutingHotkeys();
     });
   }
 
-  KeyEventResult _handleHotkeyKeyEvent(RoutingMode mode, KeyEvent event) {
-    if (_recordingMode != mode) return KeyEventResult.ignored;
+  KeyEventResult _handleHotkeyKeyEvent(HotkeyAction action, KeyEvent event) {
+    if (_recordingAction != action) return KeyEventResult.ignored;
     if (event is! KeyDownEvent) return KeyEventResult.handled;
 
     final logical = event.logicalKey;
     if (logical == LogicalKeyboardKey.escape) {
-      setState(() => _recordingMode = null);
+      setState(() => _recordingAction = null);
       return KeyEventResult.handled;
     }
 
@@ -325,8 +348,8 @@ class _SettingsPageState extends State<SettingsPage> {
     }
 
     setState(() {
-      _setDraftHotkey(mode, formatted);
-      _recordingMode = null;
+      _setDraftHotkey(action, formatted);
+      _recordingAction = null;
     });
     return KeyEventResult.handled;
   }
@@ -590,7 +613,7 @@ class _SettingsPageState extends State<SettingsPage> {
                             const SizedBox(height: 6),
                             _toggleRow(
                               title: '登录 Windows 后自动启动',
-                              subtitle: '仅写入当前用户启动项，不会安装系统服务；启动后若已设置使用中的节点，将自动连接一次。',
+                              subtitle: '仅写入当前用户启动项，不会安装系统服务；非直连模式且已设置使用中的节点时，启动后将自动连接一次。',
                               value: controller.settings.launchAtStartup,
                               onChanged: (value) async {
                                 final messenger = ScaffoldMessenger.maybeOf(
@@ -662,7 +685,7 @@ class _SettingsPageState extends State<SettingsPage> {
                     if (!AppPlatform.isMobile) ...[
                       const SizedBox(height: 14),
                       _section(
-                        title: '路由模式快捷键',
+                        title: '全局快捷键',
                         trailing: const Text(
                           '全局生效 · 点击输入框后按下组合键设置',
                           style: TextStyle(
@@ -673,9 +696,9 @@ class _SettingsPageState extends State<SettingsPage> {
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            for (final mode in RoutingMode.values) ...[
-                              _hotkeyRow(mode),
-                              if (mode != RoutingMode.direct)
+                            for (final action in HotkeyAction.values) ...[
+                              _hotkeyRow(action),
+                              if (action != HotkeyAction.direct)
                                 const SizedBox(height: 10),
                             ],
                             const SizedBox(height: 14),
@@ -1530,14 +1553,14 @@ class _SettingsPageState extends State<SettingsPage> {
     );
   }
 
-  Widget _hotkeyRow(RoutingMode mode) {
-    final isRecording = _recordingMode == mode;
-    final value = _draftHotkeys.forMode(mode);
-    final label = '${routingLabel(mode)}模式';
+  Widget _hotkeyRow(HotkeyAction action) {
+    final isRecording = _recordingAction == action;
+    final value = _draftHotkeys.forAction(action);
+    final label = _hotkeyActionLabel(action);
     return Row(
       children: [
         SizedBox(
-          width: 84,
+          width: 96,
           child: Text(
             label,
             style: const TextStyle(fontSize: 13, color: MyNetColors.text),
@@ -1545,18 +1568,18 @@ class _SettingsPageState extends State<SettingsPage> {
         ),
         Expanded(
           child: Focus(
-            focusNode: _hotkeyFocusNodes[mode],
+            focusNode: _hotkeyFocusNodes[action],
             onFocusChange: (focused) {
-              if (!focused && _recordingMode == mode) {
-                setState(() => _recordingMode = null);
+              if (!focused && _recordingAction == action) {
+                setState(() => _recordingAction = null);
               }
             },
-            onKeyEvent: (_, event) => _handleHotkeyKeyEvent(mode, event),
+            onKeyEvent: (_, event) => _handleHotkeyKeyEvent(action, event),
             child: InkWell(
               borderRadius: BorderRadius.circular(10),
               onTap: () {
-                setState(() => _recordingMode = mode);
-                _hotkeyFocusNodes[mode]?.requestFocus();
+                setState(() => _recordingAction = action);
+                _hotkeyFocusNodes[action]?.requestFocus();
               },
               child: Container(
                 height: 40,
@@ -1613,8 +1636,8 @@ class _SettingsPageState extends State<SettingsPage> {
               ? null
               : () {
                   setState(() {
-                    if (_recordingMode == mode) _recordingMode = null;
-                    _setDraftHotkey(mode, '');
+                    if (_recordingAction == action) _recordingAction = null;
+                    _setDraftHotkey(action, '');
                   });
                 },
           icon: const Icon(

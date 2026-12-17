@@ -87,7 +87,7 @@ class AppController extends ChangeNotifier {
   bool _updateBusy = false;
   double? _updateProgress;
   Timer? _updateTimer;
-  Future<List<RoutingMode>> Function(RoutingHotkeys hotkeys)? onSyncHotkeys;
+  Future<List<HotkeyAction>> Function(RoutingHotkeys hotkeys)? onSyncHotkeys;
   RoutingMode? _pendingRoutingMode;
   bool _pendingRoutingForceReconnect = false;
   bool _pendingRoutingConnectIfDisconnected = false;
@@ -355,6 +355,7 @@ class AppController extends ChangeNotifier {
       return;
     }
     if (!settings.launchAtStartup) return;
+    if (settings.routingMode == RoutingMode.direct) return;
     final active = activeProfile;
     if (active == null || !active.enabled) return;
     if (!coreExists) return;
@@ -636,22 +637,41 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  Future<List<RoutingMode>> updateRoutingHotkeys(RoutingHotkeys hotkeys) async {
+  Future<List<HotkeyAction>> updateRoutingHotkeys(
+    RoutingHotkeys hotkeys,
+  ) async {
     settings.routingHotkeys = hotkeys.copy();
     store.saveSettings(settings);
-    List<RoutingMode> failed = const [];
+    List<HotkeyAction> failed = const [];
     final sync = onSyncHotkeys;
     if (sync != null) {
       failed = await sync(settings.routingHotkeys);
       if (failed.isNotEmpty) {
-        final names = failed.map((m) => '${m.name}(${hotkeys.forMode(m)})').join('、');
-        _addLog('部分路由快捷键注册失败（可能与其他软件冲突）：$names');
+        final names = failed
+            .map((a) => '${_hotkeyActionLabel(a)}(${hotkeys.forAction(a)})')
+            .join('、');
+        _addLog('部分全局快捷键注册失败（可能与其他软件冲突）：$names');
       } else {
-        _addLog('路由快捷键已更新');
+        _addLog('全局快捷键已更新');
       }
     }
     _safeNotify();
     return failed;
+  }
+
+  Future<void> toggleConnectionByHotkey() async {
+    if (_busy || _shuttingDown || !_initialized) return;
+    _addLog(_connected ? '通过快捷键断开连接' : '通过快捷键连接代理');
+    await toggleConnection();
+  }
+
+  static String _hotkeyActionLabel(HotkeyAction action) {
+    return switch (action) {
+      HotkeyAction.toggleConnection => '连接/断开',
+      HotkeyAction.rule => '规则模式',
+      HotkeyAction.global => '全局模式',
+      HotkeyAction.direct => '直连模式',
+    };
   }
 
   Future<void> updateAndroidExcludePackages(List<String> packages) async {

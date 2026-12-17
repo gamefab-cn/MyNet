@@ -88,7 +88,8 @@ void main() {
     await tester.tap(find.text('设置'));
     await tester.pumpAndSettle();
     expect(find.text('关闭窗口时最小化到托盘'), findsOneWidget);
-    expect(find.text('路由模式快捷键'), findsOneWidget);
+    expect(find.text('全局快捷键'), findsOneWidget);
+    expect(find.text('连接 / 断开'), findsOneWidget);
     final settingsScrollable = find
         .descendant(
           of: find.byType(SettingsPage),

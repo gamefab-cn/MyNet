@@ -13,6 +13,7 @@ class _RecordingAppController extends AppController {
   });
 
   final List<RoutingMode> connectModes = [];
+  int disconnectCount = 0;
   Completer<void>? connectGate;
 
   @override
@@ -30,6 +31,12 @@ class _RecordingAppController extends AppController {
       return;
     }
     debugSetStateForTest(connected: true);
+  }
+
+  @override
+  Future<void> disconnect() async {
+    disconnectCount++;
+    debugSetStateForTest(connected: false);
   }
 }
 
@@ -151,6 +158,36 @@ void main() {
   );
 
   test(
+    'does not auto-connect at startup when routingMode is direct',
+    () async {
+      final temp = Directory.systemTemp.createTempSync('mynet_ctrl_direct_');
+      addTearDown(() {
+        try {
+          temp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      _prepareWorkspace(
+        temp,
+        launchAtStartup: true,
+        profiles: [_sampleProfile()],
+        activeProfileId: 'node-1',
+        routingMode: RoutingMode.direct,
+      );
+
+      final controller = _RecordingAppController(
+        dataDirOverride: temp.path,
+        exeDirOverride: temp.path,
+      );
+      addTearDown(controller.shutdown);
+
+      await controller.initialize();
+      await Future<void>.delayed(const Duration(milliseconds: 50));
+
+      expect(controller.connectModes, isEmpty);
+    },
+  );
+
+  test(
     'switchRoutingModeByHotkey reconnects when connected (including same mode and queued while busy)',
     () async {
       final temp = Directory.systemTemp.createTempSync('mynet_ctrl_hotkey_');
@@ -238,6 +275,43 @@ void main() {
       expect(controller.settings.routingMode, RoutingMode.global);
       expect(controller.connectModes, [RoutingMode.global]);
       expect(controller.connected, isTrue);
+    },
+  );
+
+  test(
+    'toggleConnectionByHotkey connects when disconnected and disconnects when connected',
+    () async {
+      final temp = Directory.systemTemp.createTempSync(
+        'mynet_ctrl_toggle_hk_',
+      );
+      addTearDown(() {
+        try {
+          temp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      _prepareWorkspace(
+        temp,
+        launchAtStartup: false,
+        profiles: [_sampleProfile()],
+        activeProfileId: 'node-1',
+        routingMode: RoutingMode.rule,
+      );
+
+      final controller = _RecordingAppController(
+        dataDirOverride: temp.path,
+        exeDirOverride: temp.path,
+      );
+      addTearDown(controller.shutdown);
+      await controller.initialize();
+
+      expect(controller.connected, isFalse);
+      await controller.toggleConnectionByHotkey();
+      expect(controller.connectModes, [RoutingMode.rule]);
+      expect(controller.connected, isTrue);
+
+      await controller.toggleConnectionByHotkey();
+      expect(controller.disconnectCount, 1);
+      expect(controller.connected, isFalse);
     },
   );
 }
