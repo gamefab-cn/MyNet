@@ -1,4 +1,6 @@
 # 云梭 (MyNet)
+<img width="1080" height="2340" alt="image" src="https://github.com/user-attachments/assets/2d0359c8-6b9b-470f-953a-23137ecf395e" />
+
 <img width="1184" height="741" alt="image" src="https://github.com/user-attachments/assets/122e1457-24a4-4f91-9592-b5c405b5de09" />
 
 轻量级代理客户端（当前版本 `v0.2.1`），界面使用 Flutter Desktop，主代理核心为 `sing-box`，配置全部以明文 JSON 便携保存。
