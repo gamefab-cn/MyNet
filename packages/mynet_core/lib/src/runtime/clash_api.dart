@@ -52,6 +52,35 @@ class ClashApiClient {
     }
   }
 
+  Future<bool> post(
+    String path, {
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    final client = HttpClient()
+      ..connectionTimeout = timeout
+      ..idleTimeout = const Duration(seconds: 2);
+    try {
+      final request = await client.postUrl(_uri(path)).timeout(timeout);
+      request.headers.set(HttpHeaders.authorizationHeader, 'Bearer $secret');
+      final response = await request.close().timeout(timeout);
+      await response.drain<void>();
+      return response.statusCode >= 200 && response.statusCode < 300;
+    } catch (_) {
+      return false;
+    } finally {
+      client.close(force: true);
+    }
+  }
+
+  /// Flushes sing-box's in-memory DNS cache and fake-ip cache via Clash API.
+  Future<bool> flushDnsCache({
+    Duration timeout = const Duration(seconds: 3),
+  }) async {
+    final dnsOk = await post('/cache/dns/flush', timeout: timeout);
+    final fakeIpOk = await post('/cache/fakeip/flush', timeout: timeout);
+    return dnsOk || fakeIpOk;
+  }
+
   /// Measures HTTP latency through a named proxy/outbound.
   ///
   /// Sing-box's Clash API returns `{"delay": <milliseconds>}` on success.

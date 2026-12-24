@@ -27,8 +27,13 @@ void main() {
     final config = compiled.config;
     expect(config['outbounds'], [
       {'type': 'direct', 'tag': 'direct'},
+      {
+        'type': 'direct',
+        'tag': 'direct-local',
+        'domain_resolver': 'dns-local',
+      },
     ]);
-    expect((config['route'] as Map)['final'], 'direct');
+    expect((config['route'] as Map)['final'], 'direct-local');
     expect((config['dns'] as Map)['final'], 'dns-direct');
   });
 
@@ -84,10 +89,23 @@ void main() {
       expect(rules[1], {'ip_is_private': true, 'outbound': 'direct'});
       expect(rules[2], {
         'domain_suffix': ['example.org', 'example.net'],
-        'outbound': 'direct',
+        'outbound': 'direct-local',
       });
       expect(rules[3], {'port': 443, 'action': 'reject'});
-      expect(rules, hasLength(4)); // process rule ignored in system proxy mode
+      expect(rules[4], {
+        'domain_suffix': ConfigCompiler.localDomainSuffixes,
+        'outbound': 'direct-local',
+      });
+      expect(rules, hasLength(5)); // process rule ignored in system proxy mode
+      final dns = config['dns'] as Map;
+      final dnsServers = dns['servers'] as List;
+      expect(dnsServers.any((e) => e['tag'] == 'dns-local'), isTrue);
+      final dnsRules = dns['rules'] as List;
+      expect(
+        (dnsRules.first as Map)['domain_suffix'],
+        containsAll(['local', 'example.org', 'example.net']),
+      );
+      expect((dnsRules.first as Map)['server'], 'dns-local');
       expect(compiled.warnings.join(), contains('无法按进程分流'));
       expect(
         (config['outbounds'] as List).any((e) => e['tag'] == 'block'),
@@ -135,16 +153,20 @@ void main() {
       expect(rules[1], {'ip_is_private': true, 'outbound': 'direct'});
       expect(rules[2], {
         'domain_suffix': ['example.com', 'foo.org'],
-        'outbound': 'direct',
+        'outbound': 'direct-local',
       });
       expect(rules[3], {'action': 'resolve', 'server': 'dns-direct'});
       expect(rules[4], {
         'ip_cidr': ['1.1.1.1/32', '10.0.0.0/8'],
-        'outbound': 'direct',
+        'outbound': 'direct-local',
       });
       expect(rules[5], {
         'port': [80, 443],
         'outbound': 'proxy',
+      });
+      expect(rules[6], {
+        'domain_suffix': ConfigCompiler.localDomainSuffixes,
+        'outbound': 'direct-local',
       });
     },
   );
@@ -180,7 +202,7 @@ void main() {
     final rules = (config['route'] as Map)['rules'] as List;
     expect(rules[0], {'action': 'sniff'});
     expect(rules[1], {'protocol': 'dns', 'action': 'hijack-dns'});
-    expect(rules.last, {'process_name': 'chrome.exe', 'outbound': 'proxy'});
+    expect(rules[3], {'process_name': 'chrome.exe', 'outbound': 'proxy'});
     expect((config['route'] as Map)['find_process'], isTrue);
     expect(ConfigGuard.validate(config), isEmpty);
   });
@@ -257,6 +279,8 @@ void main() {
     expect(tun['stack'], 'gvisor');
     expect(tun['address'], ['172.19.0.1/30']);
     expect(tun['exclude_package'], ['com.example.bank', 'com.android.vending']);
+    final androidDnsServers = (compiled.config['dns'] as Map)['servers'] as List;
+    expect(androidDnsServers.any((e) => e['tag'] == 'dns-local'), isFalse);
 
     final mixedCompiled = compiler.compile(
       settings: AppSettings(

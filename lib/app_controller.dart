@@ -688,6 +688,62 @@ class AppController extends ChangeNotifier {
     _safeNotify();
   }
 
+  /// Flushes Windows system DNS cache (`ipconfig /flushdns`) and, when
+  /// connected, sing-box's in-memory DNS / fake-ip cache via Clash API.
+  Future<String> flushDns() async {
+    var systemFlushed = false;
+    String? systemError;
+    if (Platform.isWindows) {
+      try {
+        final result = await Process.run(
+          'ipconfig',
+          const ['/flushdns'],
+          runInShell: false,
+        ).timeout(const Duration(seconds: 8));
+        if (result.exitCode == 0) {
+          systemFlushed = true;
+        } else {
+          systemError = 'ipconfig 退出码 ${result.exitCode}';
+        }
+      } catch (e) {
+        systemError = '$e';
+      }
+    }
+
+    var coreFlushed = false;
+    final port = _activeApiPort;
+    final secret = _activeApiSecret;
+    if (_connected && port != null && secret != null && secret.isNotEmpty) {
+      final client = ClashApiClient(port: port, secret: secret);
+      coreFlushed = await client.flushDnsCache();
+    }
+
+    if (Platform.isWindows) {
+      if (!systemFlushed && !coreFlushed) {
+        final detail = systemError ?? '无法执行 DNS 刷新';
+        _addLog('刷新 DNS 失败：$detail');
+        throw StateError('刷新 DNS 失败：$detail');
+      }
+      final message = systemFlushed && coreFlushed
+          ? '已刷新 Windows 系统 DNS 与核心 DNS 缓存'
+          : (systemFlushed
+                ? '已刷新 Windows 系统 DNS 缓存'
+                : '已刷新核心 DNS 缓存（系统 DNS 刷新失败：$systemError）');
+      _addLog(message);
+      return message;
+    }
+
+    if (coreFlushed) {
+      const message = '已刷新核心 DNS 缓存';
+      _addLog(message);
+      return message;
+    }
+    if (!_connected) {
+      return '当前未连接，无需刷新核心 DNS 缓存';
+    }
+    throw StateError('刷新核心 DNS 缓存失败');
+  }
+
   Future<ShareLinkImportResult> importShareLinks(String input) async {
     final parsed = const SubscriptionContentParser().parseText(input);
     final existing = profiles.map((p) => p.sourceKey).toSet();
@@ -1815,9 +1871,14 @@ class AppController extends ChangeNotifier {
       );
       if (!ok) throw StateError(core.lastError ?? 'sing-box 启动失败');
       try {
+        final effectiveBypass = SystemProxyService.buildEffectiveBypass(
+          baseBypass: settings.systemProxyBypass,
+          routingMode: settings.routingMode,
+          rules: routing.rules,
+        );
         systemProxy.enable(
           port: settings.mixedPort,
-          bypass: settings.systemProxyBypass,
+          bypass: effectiveBypass,
         );
       } catch (e) {
         await core.stop();

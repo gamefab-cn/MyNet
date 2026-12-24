@@ -238,6 +238,55 @@ void main() {
       expect(service.readBackup()!.original.proxyServer, 'corp-proxy:8080');
       expect(service.readBackup()!.appliedProxyServer, '127.0.0.1:2081');
     });
+
+    test('buildEffectiveBypass merges LAN wildcards and unshadowed direct rules in rule mode', () {
+      final rules = [
+        RoutingRule(
+          kind: RuleKind.domainSuffix,
+          value: 'local',
+          action: RouteAction.direct,
+        ),
+        RoutingRule(
+          kind: RuleKind.domain,
+          value: 'gitea.company.com',
+          action: RouteAction.direct,
+        ),
+        RoutingRule(
+          kind: RuleKind.domainSuffix,
+          value: 'unity.com',
+          action: RouteAction.proxy,
+        ),
+        RoutingRule(
+          kind: RuleKind.domainSuffix,
+          value: 'after-proxy.com',
+          action: RouteAction.direct,
+        ),
+      ];
+      final ruleBypass = SystemProxyService.buildEffectiveBypass(
+        baseBypass: '<local>;localhost;127.0.0.1',
+        routingMode: RoutingMode.rule,
+        rules: rules,
+      );
+      expect(ruleBypass.split(';'), containsAll([
+        '<local>',
+        'localhost',
+        '127.0.0.1',
+        '*.local',
+        'local',
+        '*.lan',
+        '*.internal',
+        '*.home.arpa',
+        'gitea.company.com',
+      ]));
+      expect(ruleBypass, isNot(contains('after-proxy.com')));
+
+      final globalBypass = SystemProxyService.buildEffectiveBypass(
+        baseBypass: '<local>;localhost',
+        routingMode: RoutingMode.global,
+        rules: rules,
+      );
+      expect(globalBypass, '<local>;localhost');
+    });
   });
 
   group('LogRedactor', () {

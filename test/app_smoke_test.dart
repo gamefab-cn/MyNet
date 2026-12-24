@@ -104,6 +104,12 @@ void main() {
     );
     expect(find.text('TUN'), findsWidgets);
     await tester.scrollUntilVisible(
+      find.text('一键刷新 DNS'),
+      300,
+      scrollable: settingsScrollable,
+    );
+    expect(find.text('一键刷新 DNS'), findsOneWidget);
+    await tester.scrollUntilVisible(
       find.text('获取版本列表 / 检查更新'),
       300,
       scrollable: settingsScrollable,
@@ -172,6 +178,12 @@ void main() {
       scrollable: settingsScrollable,
     );
     expect(find.text('TUN'), findsWidgets);
+    await tester.scrollUntilVisible(
+      find.text('一键刷新 DNS'),
+      300,
+      scrollable: settingsScrollable,
+    );
+    expect(find.text('一键刷新 DNS'), findsOneWidget);
     await tester.scrollUntilVisible(
       find.text('获取版本列表 / 检查更新'),
       300,

@@ -44,6 +44,20 @@ class LatencyProbeConfig {
 class ConfigCompiler {
   const ConfigCompiler();
 
+  /// Common LAN / corporate intranet domain suffixes that must resolve through
+  /// the OS system DNS & hosts file rather than a public upstream DNS server.
+  static const List<String> localDomainSuffixes = [
+    'local',
+    'lan',
+    'home',
+    'internal',
+    'intranet',
+    'corp',
+    'localdomain',
+    'home.arpa',
+    'localhost',
+  ];
+
   CompiledConfig compile({
     required AppSettings settings,
     required List<ProxyProfile> profiles,
@@ -114,6 +128,15 @@ class ConfigCompiler {
       }
     }
     outbounds.add({'type': 'direct', 'tag': 'direct'});
+    final useLocalDns = !androidVpn;
+    if (useLocalDns) {
+      outbounds.add({
+        'type': 'direct',
+        'tag': 'direct-local',
+        'domain_resolver': 'dns-local',
+      });
+    }
+    final localDirectOutbound = useLocalDns ? 'direct-local' : 'direct';
 
     final routeRules = <Map<String, dynamic>>[
       {'action': 'sniff'},
@@ -124,6 +147,10 @@ class ConfigCompiler {
     }
     var usesProcessRule = false;
     var resolvedForIpRules = false;
+    var addedBuiltinLocalRule = false;
+    final directDnsDomains = <String>{};
+    final directDnsSuffixes = <String>{};
+    final directDnsKeywords = <String>{};
     final referencedRuleSets = <String>{};
     final ruleSetByTag = {for (final entry in ruleSets) entry.tag: entry};
     if (settings.routingMode == RoutingMode.rule) {
@@ -136,6 +163,15 @@ class ConfigCompiler {
           warnings.add('系统代理模式无法按进程分流，已忽略规则：$value');
           continue;
         }
+        if (useLocalDns &&
+            !addedBuiltinLocalRule &&
+            rule.kind == RuleKind.ruleSet) {
+          routeRules.add({
+            'domain_suffix': localDomainSuffixes,
+            'outbound': localDirectOutbound,
+          });
+          addedBuiltinLocalRule = true;
+        }
         final match = <String, dynamic>{};
         var needsResolve = false;
         switch (rule.kind) {
@@ -143,14 +179,23 @@ class ConfigCompiler {
             final normalized = _normalizeDomainValues(value);
             if (normalized.isEmpty) continue;
             match['domain'] = _singleOrList(normalized);
+            if (rule.action == RouteAction.direct) {
+              directDnsDomains.addAll(normalized);
+            }
           case RuleKind.domainSuffix:
             final normalized = _normalizeDomainValues(value);
             if (normalized.isEmpty) continue;
             match['domain_suffix'] = _singleOrList(normalized);
+            if (rule.action == RouteAction.direct) {
+              directDnsSuffixes.addAll(normalized);
+            }
           case RuleKind.domainKeyword:
             final normalized = _normalizeKeywordValues(value);
             if (normalized.isEmpty) continue;
             match['domain_keyword'] = _singleOrList(normalized);
+            if (rule.action == RouteAction.direct) {
+              directDnsKeywords.addAll(normalized);
+            }
           case RuleKind.ipCidr:
             final normalized = _normalizeCidrValues(value);
             if (normalized.isEmpty) continue;
@@ -187,12 +232,20 @@ class ConfigCompiler {
         }
         if (rule.action == RouteAction.block) {
           match['action'] = 'reject';
+        } else if (rule.action == RouteAction.proxy) {
+          match['outbound'] = 'proxy';
         } else {
-          match['outbound'] = rule.action == RouteAction.proxy
-              ? 'proxy'
-              : 'direct';
+          match['outbound'] = rule.kind == RuleKind.ruleSet
+              ? 'direct'
+              : localDirectOutbound;
         }
         routeRules.add(match);
+      }
+      if (useLocalDns && !addedBuiltinLocalRule) {
+        routeRules.add({
+          'domain_suffix': localDomainSuffixes,
+          'outbound': localDirectOutbound,
+        });
       }
     }
     final routeRuleSets = <Map<String, dynamic>>[];
@@ -261,7 +314,7 @@ class ConfigCompiler {
     final route = <String, dynamic>{
       if (routeRules.isNotEmpty) 'rules': routeRules,
       if (routeRuleSets.isNotEmpty) 'rule_set': routeRuleSets,
-      'final': needsProxy ? 'proxy' : 'direct',
+      'final': needsProxy ? 'proxy' : localDirectOutbound,
       'auto_detect_interface': true,
       'default_domain_resolver': 'dns-direct',
       if (usesProcessRule) 'find_process': true,
@@ -273,7 +326,15 @@ class ConfigCompiler {
         'level': _normalizeLogLevel(settings.logLevel),
         'timestamp': true,
       },
-      'dns': _dns(dns, needsProxy, useFakeIp),
+      'dns': _dns(
+        dns,
+        needsProxy,
+        useFakeIp,
+        useLocalDns: useLocalDns,
+        directDomains: directDnsDomains.toList(),
+        directSuffixes: directDnsSuffixes.toList(),
+        directKeywords: directDnsKeywords.toList(),
+      ),
       'inbounds': inbounds,
       'outbounds': outbounds,
       'route': route,
@@ -353,8 +414,17 @@ class ConfigCompiler {
     );
   }
 
-  Map<String, dynamic> _dns(DnsConfig dns, bool needsProxy, bool useFakeIp) {
+  Map<String, dynamic> _dns(
+    DnsConfig dns,
+    bool needsProxy,
+    bool useFakeIp, {
+    bool useLocalDns = false,
+    List<String> directDomains = const [],
+    List<String> directSuffixes = const [],
+    List<String> directKeywords = const [],
+  }) {
     final servers = <Map<String, dynamic>>[
+      if (useLocalDns) {'type': 'local', 'tag': 'dns-local'},
       {
         'type': 'udp',
         'tag': 'dns-direct',
@@ -375,6 +445,28 @@ class ConfigCompiler {
       });
     }
     final rules = <Map<String, dynamic>>[];
+    if (useLocalDns) {
+      final suffixes = <String>{...localDomainSuffixes, ...directSuffixes};
+      rules.add({
+        'domain_suffix': suffixes.toList(),
+        'action': 'route',
+        'server': 'dns-local',
+      });
+      if (directDomains.isNotEmpty) {
+        rules.add({
+          'domain': _singleOrList(directDomains),
+          'action': 'route',
+          'server': 'dns-local',
+        });
+      }
+      if (directKeywords.isNotEmpty) {
+        rules.add({
+          'domain_keyword': _singleOrList(directKeywords),
+          'action': 'route',
+          'server': 'dns-local',
+        });
+      }
+    }
     if (useFakeIp) {
       servers.add({
         'type': 'fakeip',

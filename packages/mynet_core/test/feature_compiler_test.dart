@@ -29,9 +29,14 @@ void main() {
         isTrue,
       );
       final rules = dns['rules'] as List;
-      expect((rules[0] as Map)['server'], 'dns-fakeip');
-      expect((rules[0] as Map)['query_type'], ['A']);
-      expect((rules[1] as Map)['action'], 'reject');
+      expect((rules[0] as Map)['server'], 'dns-local');
+      expect(
+        (rules[0] as Map)['domain_suffix'],
+        ConfigCompiler.localDomainSuffixes,
+      );
+      expect((rules[1] as Map)['server'], 'dns-fakeip');
+      expect((rules[1] as Map)['query_type'], ['A']);
+      expect((rules[2] as Map)['action'], 'reject');
       final tun = (compiled.config['inbounds'] as List)[1] as Map;
       expect(tun['route_exclude_address'], [
         '203.0.113.9/32',
@@ -59,7 +64,11 @@ void main() {
       servers.any((server) => (server as Map)['type'] == 'fakeip'),
       isFalse,
     );
-    expect(dns.containsKey('rules'), isFalse);
+    final rules = (dns['rules'] as List?) ?? const [];
+    expect(
+      rules.any((rule) => (rule as Map)['server'] == 'dns-fakeip'),
+      isFalse,
+    );
   });
 
   test('SSR / Hysteria v1 use a loopback SOCKS upstream for sing-box', () {

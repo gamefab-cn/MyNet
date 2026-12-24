@@ -47,6 +47,7 @@ class _SettingsPageState extends State<SettingsPage> {
   late final TextEditingController _fakeIpV6;
   late RoutingHotkeys _draftHotkeys;
   HotkeyAction? _recordingAction;
+  bool _flushingDns = false;
   final Map<HotkeyAction, FocusNode> _hotkeyFocusNodes = {
     for (final action in HotkeyAction.values) action: FocusNode(),
   };
@@ -206,6 +207,21 @@ class _SettingsPageState extends State<SettingsPage> {
     );
     if (!mounted) return;
     showAppSnack(context, 'DNS 设置已保存，重新连接后生效');
+  }
+
+  Future<void> _flushDns() async {
+    if (_flushingDns) return;
+    setState(() => _flushingDns = true);
+    try {
+      final message = await controller.flushDns();
+      if (!mounted) return;
+      showAppSnack(context, message);
+    } catch (e) {
+      if (!mounted) return;
+      showAppSnack(context, '$e', error: true);
+    } finally {
+      if (mounted) setState(() => _flushingDns = false);
+    }
   }
 
   Future<void> _openDataDir() async {
@@ -1136,9 +1152,28 @@ class _SettingsPageState extends State<SettingsPage> {
                           const SizedBox(height: 12),
                           Align(
                             alignment: Alignment.centerRight,
-                            child: FilledButton(
-                              onPressed: controller.busy ? null : _saveDns,
-                              child: const Text('保存 DNS 设置'),
+                            child: Wrap(
+                              alignment: WrapAlignment.end,
+                              spacing: 10,
+                              runSpacing: 8,
+                              children: [
+                                OutlinedButton.icon(
+                                  onPressed: _flushingDns ? null : _flushDns,
+                                  icon: Icon(
+                                    _flushingDns
+                                        ? Icons.hourglass_top_rounded
+                                        : Icons.cleaning_services_outlined,
+                                    size: 16,
+                                  ),
+                                  label: Text(
+                                    _flushingDns ? '正在刷新…' : '一键刷新 DNS',
+                                  ),
+                                ),
+                                FilledButton(
+                                  onPressed: controller.busy ? null : _saveDns,
+                                  child: const Text('保存 DNS 设置'),
+                                ),
+                              ],
                             ),
                           ),
                         ],
