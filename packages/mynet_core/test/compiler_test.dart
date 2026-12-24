@@ -46,7 +46,7 @@ void main() {
   });
 
   test(
-    'system proxy rule mode includes DNS, sniff-free route and user rules',
+    'system proxy rule mode includes DNS, sniff, reject action and user rules',
     () {
       final profile = testVless();
       final settings = AppSettings(
@@ -80,20 +80,72 @@ void main() {
       final config = compiled.config;
       final route = config['route'] as Map;
       final rules = route['rules'] as List;
-      expect(rules.first, {'ip_is_private': true, 'outbound': 'direct'});
-      expect(rules[1], {
+      expect(rules[0], {'action': 'sniff'});
+      expect(rules[1], {'ip_is_private': true, 'outbound': 'direct'});
+      expect(rules[2], {
         'domain_suffix': ['example.org', 'example.net'],
         'outbound': 'direct',
       });
-      expect(rules[2], {'port': 443, 'outbound': 'block'});
-      expect(rules, hasLength(3)); // process rule ignored in system proxy mode
+      expect(rules[3], {'port': 443, 'action': 'reject'});
+      expect(rules, hasLength(4)); // process rule ignored in system proxy mode
       expect(compiled.warnings.join(), contains('无法按进程分流'));
       expect(
         (config['outbounds'] as List).any((e) => e['tag'] == 'block'),
-        isTrue,
+        isFalse,
       );
       expect((config['inbounds'] as List).first['type'], 'mixed');
       expect((config['inbounds'] as List), hasLength(1));
+    },
+  );
+
+  test(
+    'normalizes domains, plain IPs, multi-ports and inserts resolve before IP rules',
+    () {
+      final profile = testVless();
+      final settings = AppSettings(
+        activeProfileId: profile.id,
+        routingMode: RoutingMode.rule,
+      );
+      final routing = RoutingConfig(
+        rules: [
+          RoutingRule(
+            kind: RuleKind.domainSuffix,
+            value: 'https://Example.COM:443/path?x=1，*.Foo.Org',
+            action: RouteAction.direct,
+          ),
+          RoutingRule(
+            kind: RuleKind.ipCidr,
+            value: '1.1.1.1，10.0.0.0/8',
+            action: RouteAction.direct,
+          ),
+          RoutingRule(
+            kind: RuleKind.port,
+            value: '80, 443',
+            action: RouteAction.proxy,
+          ),
+        ],
+      );
+      final compiled = compile(
+        settings: settings,
+        profiles: [profile],
+        routing: routing,
+      );
+      final rules = (compiled.config['route'] as Map)['rules'] as List;
+      expect(rules[0], {'action': 'sniff'});
+      expect(rules[1], {'ip_is_private': true, 'outbound': 'direct'});
+      expect(rules[2], {
+        'domain_suffix': ['example.com', 'foo.org'],
+        'outbound': 'direct',
+      });
+      expect(rules[3], {'action': 'resolve', 'server': 'dns-direct'});
+      expect(rules[4], {
+        'ip_cidr': ['1.1.1.1/32', '10.0.0.0/8'],
+        'outbound': 'direct',
+      });
+      expect(rules[5], {
+        'port': [80, 443],
+        'outbound': 'proxy',
+      });
     },
   );
 

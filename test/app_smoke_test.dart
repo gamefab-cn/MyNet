@@ -79,6 +79,7 @@ void main() {
     await tester.tap(find.widgetWithText(FilledButton, '添加'));
     await tester.pumpAndSettle();
     expect(controller.routing.rules, hasLength(3));
+    expect(controller.routing.rules.first.value, 'example.org');
     expect(find.text('example.org'), findsOneWidget);
 
     await tester.tap(find.text('订阅'));

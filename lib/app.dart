@@ -42,13 +42,20 @@ class _MyNetAppState extends State<MyNetApp> {
   bool _allowClose = false;
   bool _exiting = false;
   bool _desktopReady = false;
+  bool _needsInitialPlacement = false;
 
   @override
   void initState() {
     super.initState();
     widget.controller.addListener(_onControllerChanged);
     if (Platform.isWindows) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => _setupDesktop());
+      if (widget.startMinimized) {
+        // Keep the Win32 window hidden during autostart and initialize tray +
+        // hotkeys immediately without waiting for a visible frame.
+        Future.microtask(_setupDesktop);
+      } else {
+        WidgetsBinding.instance.addPostFrameCallback((_) => _setupDesktop());
+      }
     }
   }
 
@@ -62,19 +69,19 @@ class _MyNetAppState extends State<MyNetApp> {
   }
 
   void _setupDesktop() {
-    if (_desktopReady) return;
+    if (!mounted || _desktopReady) return;
     _desktopReady = true;
     _window = WindowManager.instance.getCurrent();
     final window = _window;
     if (window != null) {
       window.title = '云梭';
       window.minimumSize = const Size(1040, 680).toNative();
-      window.setSize(const Size(1200, 780).toNative(), false);
-      window.center();
       window.addListener(_onWindowEvent);
       if (widget.startMinimized) {
-        window.hide();
+        _needsInitialPlacement = true;
       } else {
+        window.setSize(const Size(1200, 780).toNative(), false);
+        window.center();
         window.show();
         window.focus();
       }
@@ -201,8 +208,15 @@ class _MyNetAppState extends State<MyNetApp> {
   }
 
   void _showWindow() {
-    _window?.show();
-    _window?.focus();
+    final window = _window ??= WindowManager.instance.getCurrent();
+    if (window == null) return;
+    if (_needsInitialPlacement) {
+      _needsInitialPlacement = false;
+      window.setSize(const Size(1200, 780).toNative(), false);
+      window.center();
+    }
+    window.show();
+    window.focus();
   }
 
   void _onControllerChanged() {

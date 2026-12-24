@@ -25,7 +25,7 @@ class RoutingPage extends StatelessWidget {
             children: [
               PageHeader(
                 title: '路由',
-                subtitle: '规则按从上到下的顺序匹配；编辑后在下次连接或重新连接时生效',
+                subtitle: '规则按从上到下的顺序匹配；已连接规则模式时修改会自动重新连接生效',
                 trailing: Wrap(
                   spacing: 8,
                   runSpacing: 8,
@@ -138,9 +138,27 @@ class RoutingPage extends StatelessWidget {
                 icon: Icons.rule_rounded,
                 color: MyNetColors.cyan,
                 message:
-                    '规则模式内置“私有/局域网地址直连”，并优先于下方自定义规则。'
-                    'TUN 模式还会自动嗅探协议并劫持 DNS；按进程名分流仅在 TUN 模式生效。',
+                    '规则模式内置“私有/局域网地址直连”，新增自定义规则默认置顶于规则集之前。'
+                    '系统代理与 TUN 均自动嗅探域名；按进程名分流仅在 TUN 模式生效。',
               ),
+              if (controller.configDirty) ...[
+                const SizedBox(height: 10),
+                InfoBanner(
+                  message: '路由规则或配置已修改，重新连接后生效。',
+                  action: TextButton(
+                    onPressed: controller.busy ? null : controller.reconnect,
+                    child: const Text('重新连接'),
+                  ),
+                ),
+              ],
+              if (ruleMode && _hasCustomRuleAfterRuleSet()) ...[
+                const SizedBox(height: 10),
+                const InfoBanner(
+                  icon: Icons.low_priority_rounded,
+                  message: '检测到部分自定义规则位于规则集之后，可能被上方规则集提前命中；点击 ↑ 上移可提高优先级。',
+                  color: MyNetColors.orange,
+                ),
+              ],
               if (!ruleMode) ...[
                 const SizedBox(height: 12),
                 const InfoBanner(
@@ -198,7 +216,26 @@ class RoutingPage extends StatelessWidget {
     if (rule == null) return;
     controller.addRule(rule.kind, rule.value, rule.action);
     if (!context.mounted) return;
-    showAppSnack(context, '规则已添加，重新连接后生效');
+    final autoApplied =
+        controller.connected &&
+        controller.settings.routingMode == RoutingMode.rule;
+    showAppSnack(
+      context,
+      autoApplied ? '规则已添加，正在重新连接生效' : '规则已添加',
+    );
+  }
+
+  bool _hasCustomRuleAfterRuleSet() {
+    var seenRuleSet = false;
+    for (final rule in controller.routing.rules) {
+      if (!rule.enabled) continue;
+      if (rule.kind == RuleKind.ruleSet) {
+        seenRuleSet = true;
+      } else if (seenRuleSet) {
+        return true;
+      }
+    }
+    return false;
   }
 
   Future<void> _showRuleSetDialog(BuildContext context) async {
@@ -346,7 +383,7 @@ class _AddRuleDialogState extends State<_AddRuleDialog> {
       RuleKind.domainSuffix => '例如 example.com（同时匹配其子域名）',
       RuleKind.domainKeyword => '例如 google',
       RuleKind.ipCidr => '例如 10.0.0.0/8，多个值用逗号分隔',
-      RuleKind.port => '例如 443（单个端口）',
+      RuleKind.port => '例如 443 或 80,443（多个端口用逗号分隔）',
       RuleKind.processName => '例如 chrome.exe（仅 TUN 模式生效）',
       RuleKind.ruleSet => '例如已添加的规则集 tag，多个用逗号分隔',
     };
@@ -361,9 +398,19 @@ class _AddRuleDialogState extends State<_AddRuleDialog> {
       return;
     }
     if (_kind == RuleKind.port) {
-      final port = int.tryParse(value);
-      if (port == null || port < 1 || port > 65535) {
-        setState(() => _error = '端口必须是 1–65535 的整数');
+      final tokens = value
+          .split(RegExp(r'[,，;；\s]+'))
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      final valid =
+          tokens.isNotEmpty &&
+          tokens.every((t) {
+            final p = int.tryParse(t);
+            return p != null && p >= 1 && p <= 65535;
+          });
+      if (!valid) {
+        setState(() => _error = '端口必须是 1–65535 的整数（多个用逗号分隔）');
         return;
       }
     }

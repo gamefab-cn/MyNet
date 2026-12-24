@@ -51,8 +51,9 @@ const char* HotkeyIdToAction(int id) {
 
 }  // namespace
 
-FlutterWindow::FlutterWindow(const flutter::DartProject& project)
-    : project_(project) {}
+FlutterWindow::FlutterWindow(const flutter::DartProject& project,
+                             bool start_minimized)
+    : project_(project), start_minimized_(start_minimized) {}
 
 FlutterWindow::~FlutterWindow() {}
 
@@ -75,13 +76,15 @@ bool FlutterWindow::OnCreate() {
   SetupHotkeyChannel();
   SetChildContent(flutter_controller_->view()->GetNativeWindow());
 
-  flutter_controller_->engine()->SetNextFrameCallback([&]() {
-    this->Show();
-  });
+  if (!start_minimized_) {
+    flutter_controller_->engine()->SetNextFrameCallback([this]() {
+      this->Show();
+    });
+  }
 
   // Flutter can complete the first frame before the "show window" callback is
-  // registered. The following call ensures a frame is pending to ensure the
-  // window is shown. It is a no-op if the first frame hasn't completed yet.
+  // registered. The following call ensures a frame is pending so the initial
+  // surface is painted (and shown when not starting minimized).
   flutter_controller_->ForceRedraw();
 
   return true;
@@ -176,6 +179,11 @@ FlutterWindow::MessageHandler(HWND hwnd, UINT const message,
   }
 
   switch (message) {
+    case WM_SHOWWINDOW:
+      if (wparam == TRUE && flutter_controller_) {
+        flutter_controller_->ForceRedraw();
+      }
+      break;
     case WM_FONTCHANGE:
       flutter_controller_->engine()->ReloadSystemFonts();
       break;

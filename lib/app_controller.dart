@@ -862,20 +862,43 @@ class AppController extends ChangeNotifier {
     }
   }
 
-  void addRule(RuleKind kind, String value, RouteAction action) {
-    routing.rules.add(
-      RoutingRule(kind: kind, value: value.trim(), action: action),
-    );
+  void _applyRoutingChange() {
     store.saveRouting(routing);
     _markConfigDirty();
     _safeNotify();
+    if (_connected &&
+        settings.routingMode == RoutingMode.rule &&
+        !_busy &&
+        !_shuttingDown) {
+      _addLog('路由规则已更新，正在重新连接以应用更改');
+      unawaited(connect());
+    }
+  }
+
+  void addRule(RuleKind kind, String value, RouteAction action) {
+    final newRule = RoutingRule(
+      kind: kind,
+      value: value.trim(),
+      action: action,
+    );
+    if (kind == RuleKind.ruleSet) {
+      routing.rules.add(newRule);
+    } else {
+      final firstRuleSetIndex = routing.rules.indexWhere(
+        (r) => r.kind == RuleKind.ruleSet,
+      );
+      if (firstRuleSetIndex >= 0) {
+        routing.rules.insert(firstRuleSetIndex, newRule);
+      } else {
+        routing.rules.add(newRule);
+      }
+    }
+    _applyRoutingChange();
   }
 
   void deleteRule(String id) {
     routing.rules.removeWhere((r) => r.id == id);
-    store.saveRouting(routing);
-    _markConfigDirty();
-    _safeNotify();
+    _applyRoutingChange();
   }
 
   void updateRuleEnabled(String id, bool enabled) {
@@ -885,9 +908,7 @@ class AppController extends ChangeNotifier {
         break;
       }
     }
-    store.saveRouting(routing);
-    _markConfigDirty();
-    _safeNotify();
+    _applyRoutingChange();
   }
 
   void moveRule(String id, int delta) {
@@ -896,9 +917,7 @@ class AppController extends ChangeNotifier {
     if (index < 0 || target < 0 || target >= routing.rules.length) return;
     final rule = routing.rules.removeAt(index);
     routing.rules.insert(target, rule);
-    store.saveRouting(routing);
-    _markConfigDirty();
-    _safeNotify();
+    _applyRoutingChange();
   }
 
   RuleSetEntry? findRuleSet(String id) {
@@ -968,6 +987,12 @@ class AppController extends ChangeNotifier {
     _addLog('已删除规则集');
     _markConfigDirty();
     _safeNotify();
+    if (_connected &&
+        settings.routingMode == RoutingMode.rule &&
+        !_busy &&
+        !_shuttingDown) {
+      unawaited(connect());
+    }
   }
 
   Future<void> toggleRuleSetEnabled(String id, bool value) async {
@@ -977,6 +1002,12 @@ class AppController extends ChangeNotifier {
     store.saveRuleSets(ruleSets);
     _markConfigDirty();
     _safeNotify();
+    if (_connected &&
+        settings.routingMode == RoutingMode.rule &&
+        !_busy &&
+        !_shuttingDown) {
+      unawaited(connect());
+    }
   }
 
   List<RuleSetEntry> _missingRequiredRuleSets() {

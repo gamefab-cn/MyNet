@@ -314,4 +314,61 @@ void main() {
       expect(controller.connected, isFalse);
     },
   );
+
+  test(
+    'addRule inserts custom rules above default ruleSets and auto-reconnects when connected in rule mode',
+    () async {
+      final temp = Directory.systemTemp.createTempSync('mynet_ctrl_rules_');
+      addTearDown(() {
+        try {
+          temp.deleteSync(recursive: true);
+        } catch (_) {}
+      });
+      _prepareWorkspace(
+        temp,
+        launchAtStartup: false,
+        profiles: [_sampleProfile()],
+        activeProfileId: 'node-1',
+        routingMode: RoutingMode.rule,
+      );
+
+      final controller = _RecordingAppController(
+        dataDirOverride: temp.path,
+        exeDirOverride: temp.path,
+      );
+      addTearDown(controller.shutdown);
+      await controller.initialize();
+      controller.debugSetStateForTest(connected: true);
+
+      // Default workspace starts with 2 ruleSet rules.
+      expect(controller.routing.rules, hasLength(2));
+      expect(controller.routing.rules.first.kind, RuleKind.ruleSet);
+
+      controller.addRule(
+        RuleKind.domainSuffix,
+        'custom.example',
+        RouteAction.direct,
+      );
+      await Future<void>.delayed(Duration.zero);
+
+      expect(controller.routing.rules, hasLength(3));
+      expect(controller.routing.rules.first.kind, RuleKind.domainSuffix);
+      expect(controller.routing.rules.first.value, 'custom.example');
+      expect(controller.connectModes, [RoutingMode.rule]);
+
+      final customId = controller.routing.rules.first.id;
+      controller.updateRuleEnabled(customId, false);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.connectModes, [RoutingMode.rule, RoutingMode.rule]);
+
+      controller.deleteRule(customId);
+      await Future<void>.delayed(Duration.zero);
+      expect(controller.routing.rules, hasLength(2));
+      expect(controller.connectModes, [
+        RoutingMode.rule,
+        RoutingMode.rule,
+        RoutingMode.rule,
+      ]);
+    },
+  );
 }

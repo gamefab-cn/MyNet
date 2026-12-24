@@ -115,14 +115,17 @@ class ConfigCompiler {
     }
     outbounds.add({'type': 'direct', 'tag': 'direct'});
 
-    final routeRules = <Map<String, dynamic>>[];
+    final routeRules = <Map<String, dynamic>>[
+      {'action': 'sniff'},
+    ];
     final isTun = androidVpn || settings.proxyMode == ProxyMode.tun;
     if (isTun) {
-      routeRules.add({'action': 'sniff'});
       routeRules.add({'protocol': 'dns', 'action': 'hijack-dns'});
     }
     var usesProcessRule = false;
+    var resolvedForIpRules = false;
     final referencedRuleSets = <String>{};
+    final ruleSetByTag = {for (final entry in ruleSets) entry.tag: entry};
     if (settings.routingMode == RoutingMode.rule) {
       routeRules.add({'ip_is_private': true, 'outbound': 'direct'});
       for (final rule in routing.rules) {
@@ -134,44 +137,68 @@ class ConfigCompiler {
           continue;
         }
         final match = <String, dynamic>{};
+        var needsResolve = false;
         switch (rule.kind) {
           case RuleKind.domain:
-            match['domain'] = _splitValues(value);
+            final normalized = _normalizeDomainValues(value);
+            if (normalized.isEmpty) continue;
+            match['domain'] = _singleOrList(normalized);
           case RuleKind.domainSuffix:
-            match['domain_suffix'] = _splitValues(value);
+            final normalized = _normalizeDomainValues(value);
+            if (normalized.isEmpty) continue;
+            match['domain_suffix'] = _singleOrList(normalized);
           case RuleKind.domainKeyword:
-            match['domain_keyword'] = _splitValues(value);
+            final normalized = _normalizeKeywordValues(value);
+            if (normalized.isEmpty) continue;
+            match['domain_keyword'] = _singleOrList(normalized);
           case RuleKind.ipCidr:
-            match['ip_cidr'] = _splitValues(value);
+            final normalized = _normalizeCidrValues(value);
+            if (normalized.isEmpty) continue;
+            match['ip_cidr'] = _singleOrList(normalized);
+            needsResolve = true;
           case RuleKind.port:
-            match['port'] = _parsePort(value);
+            match['port'] = _parsePorts(value);
           case RuleKind.processName:
-            match['process_name'] = _splitValues(value);
+            final normalized = _splitStringValues(value);
+            if (normalized.isEmpty) continue;
+            match['process_name'] = _singleOrList(normalized);
             usesProcessRule = true;
           case RuleKind.ruleSet:
             final tags = _splitStringValues(value);
             if (tags.isEmpty) continue;
             match['rule_set'] = tags.length == 1 ? tags.first : tags;
             referencedRuleSets.addAll(tags);
+            for (final tag in tags) {
+              final entry = ruleSetByTag[tag];
+              final tagLower = tag.toLowerCase();
+              final nameLower = entry?.name.toLowerCase() ?? '';
+              final urlLower = entry?.url.toLowerCase() ?? '';
+              if (tagLower.contains('geoip') ||
+                  nameLower.contains('geoip') ||
+                  urlLower.contains('geoip')) {
+                needsResolve = true;
+                break;
+              }
+            }
         }
-        final outbound = switch (rule.action) {
-          RouteAction.proxy => 'proxy',
-          RouteAction.direct => 'direct',
-          RouteAction.block => 'block',
-        };
-        match['outbound'] = outbound;
+        if (needsResolve && !resolvedForIpRules) {
+          routeRules.add({'action': 'resolve', 'server': 'dns-direct'});
+          resolvedForIpRules = true;
+        }
+        if (rule.action == RouteAction.block) {
+          match['action'] = 'reject';
+        } else {
+          match['outbound'] = rule.action == RouteAction.proxy
+              ? 'proxy'
+              : 'direct';
+        }
         routeRules.add(match);
       }
     }
-    final usesBlock = routeRules.any((r) => r['outbound'] == 'block');
-    if (usesBlock) {
-      outbounds.add({'type': 'block', 'tag': 'block'});
-    }
     final routeRuleSets = <Map<String, dynamic>>[];
     if (referencedRuleSets.isNotEmpty) {
-      final byTag = {for (final entry in ruleSets) entry.tag: entry};
       for (final tag in referencedRuleSets) {
-        final entry = byTag[tag];
+        final entry = ruleSetByTag[tag];
         if (entry == null) {
           throw ConfigCompileException('引用了不存在的规则集：$tag');
         }
@@ -478,19 +505,68 @@ class ConfigCompiler {
     }
   }
 
-  Object _splitValues(String value) {
-    final values = value
-        .split(RegExp(r'[,\n]'))
-        .map((e) => e.trim())
-        .where((e) => e.isNotEmpty)
-        .toList();
+  Object _singleOrList<T extends Object>(List<T> values) {
     return values.length == 1 ? values.first : values;
   }
 
   List<String> _splitStringValues(String value) {
     return value
-        .split(RegExp(r'[,\n]'))
+        .split(RegExp(r'[,，;；\n]'))
         .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+  }
+
+  List<String> _normalizeDomainValues(String value) {
+    final result = <String>[];
+    for (final raw in value.split(RegExp(r'[,，;；\s]+'))) {
+      var item = raw.trim();
+      if (item.isEmpty) continue;
+      if (item.contains('://')) {
+        final uri = Uri.tryParse(item);
+        if (uri != null && uri.host.isNotEmpty) {
+          item = uri.host;
+        } else {
+          item = item.replaceFirst(RegExp(r'^[a-zA-Z][a-zA-Z0-9+.-]*://'), '');
+        }
+      }
+      final slashIndex = item.indexOf('/');
+      if (slashIndex >= 0) item = item.substring(0, slashIndex);
+      final queryIndex = item.indexOf('?');
+      if (queryIndex >= 0) item = item.substring(0, queryIndex);
+      final hashIndex = item.indexOf('#');
+      if (hashIndex >= 0) item = item.substring(0, hashIndex);
+      final colonIndex = item.lastIndexOf(':');
+      if (colonIndex > 0 && !item.contains(']')) {
+        final maybePort = int.tryParse(item.substring(colonIndex + 1));
+        if (maybePort != null) {
+          item = item.substring(0, colonIndex);
+        }
+      }
+      while (item.startsWith('*.') || item.startsWith('.')) {
+        item = item.startsWith('*.') ? item.substring(2) : item.substring(1);
+      }
+      while (item.endsWith('.')) {
+        item = item.substring(0, item.length - 1);
+      }
+      item = item.trim().toLowerCase();
+      if (item.isNotEmpty) result.add(item);
+    }
+    return result;
+  }
+
+  List<String> _normalizeKeywordValues(String value) {
+    return value
+        .split(RegExp(r'[,，;；\n]'))
+        .map((e) => e.trim().toLowerCase())
+        .where((e) => e.isNotEmpty)
+        .toList();
+  }
+
+  List<String> _normalizeCidrValues(String value) {
+    return value
+        .split(RegExp(r'[,，;；\s]+'))
+        .map(_asCidr)
         .where((e) => e.isNotEmpty)
         .toList();
   }
@@ -505,12 +581,24 @@ class ConfigCompiler {
         : '$address/32';
   }
 
-  int _parsePort(String value) {
-    final port = int.tryParse(value.trim());
-    if (port == null || port < 1 || port > 65535) {
+  Object _parsePorts(String value) {
+    final tokens = value
+        .split(RegExp(r'[,，;；\s]+'))
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList();
+    if (tokens.isEmpty) {
       throw ConfigCompileException('端口规则无效：$value');
     }
-    return port;
+    final ports = <int>[];
+    for (final token in tokens) {
+      final port = int.tryParse(token);
+      if (port == null || port < 1 || port > 65535) {
+        throw ConfigCompileException('端口规则无效：$value');
+      }
+      ports.add(port);
+    }
+    return ports.length == 1 ? ports.first : ports;
   }
 
   void _validatePort(int port, String label) {
